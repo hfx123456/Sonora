@@ -50,7 +50,7 @@ func TestAddSongToPlaylist(t *testing.T) {
 	defer func() { addToPlaylist = spotify.AddToPlaylist }()
 
 	a := editTestApp()
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestRemoveSongFromPlaylist(t *testing.T) {
 	a := editTestApp()
 	// Playing the playlist: the queue keeps the song.
 	a.pl.Cue(a.playlists[pl10].Tracks)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestNoRemovingFromSavedPlaylist(t *testing.T) {
 	a := editTestApp()
 	a.playlists[pl20] = &spotify.Playlist{ID: pl20, Name: "飙升榜", Tracks: a.playlists[pl10].Tracks}
 	a.route = route{page: pagePlaylist, playlist: pl20}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestCreatePlaylist(t *testing.T) {
 	defer func() { createPlaylist = spotify.CreatePlaylist }()
 
 	a := editTestApp()
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.Click("新建歌单"); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestCreatePlaylist(t *testing.T) {
 // song to it.
 func TestCreatePlaylistForSong(t *testing.T) {
 	a := editTestApp()
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestRenamePlaylist(t *testing.T) {
 	a := editTestApp()
 	a.route = route{page: pageHome}
 	a.homeLoading = true
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.RightClick("睡前"); err != nil {
 		t.Fatal(err)
@@ -207,7 +207,7 @@ func TestSidebarGrid(t *testing.T) {
 	a.homeLoading = true
 	long := "一个名字特别特别特别特别特别特别特别特别特别长的歌单"
 	a.mine[1].Name = long
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	liked, _ := tt.Find("我喜欢的音乐")
 	card, ok := tt.Find(long)
@@ -237,7 +237,7 @@ func TestNoRenamingLikedSongs(t *testing.T) {
 	a := editTestApp()
 	a.route = route{page: pageHome}
 	a.homeLoading = true
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	tt.RightClick("我喜欢的音乐")
 	if err := tt.ChooseMenuItem("重命名…"); err == nil {
@@ -256,7 +256,7 @@ func TestDeletePlaylist(t *testing.T) {
 	a.homeLoading = true
 	a.route = route{page: pageCharts}
 	a.open(route{page: pagePlaylist, playlist: pl10})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestCancelDeletingPlaylist(t *testing.T) {
 	a := editTestApp()
 	a.route = route{page: pageHome}
 	a.homeLoading = true
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.RightClick("睡前"); err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestPlaylistEditFrames(t *testing.T) {
 		t.Skip()
 	}
 	a := editTestApp()
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	save := func(name string) {
 		tt.Advance(400 * time.Millisecond)
 		tt.Frame()
@@ -375,7 +375,7 @@ func TestSaveAlbumAndPlaylist(t *testing.T) {
 	a := editTestApp()
 	a.playlists[album] = &spotify.Playlist{ID: album, Name: "大小说家", Tracks: a.playlists[pl10].Tracks}
 	a.route = route{page: pagePlaylist, playlist: album}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := ui.NewTester(a.view, 1200, 920)
 	tt.Frame()
 	if err := tt.Click("收藏"); err != nil {
 		t.Fatal(err)

@@ -1,0 +1,805 @@
+package spotify
+
+import (
+	"bytes"
+	"cmp"
+	"compress/zlib"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	qqMusicCBase = "https://c.y.qq.com"
+	qqMusicUBase = "https://u.y.qq.com"
+)
+
+// QQAccount is a signed-in QQ Music listener profile used to read their
+// playlists and optionally resolve higher-quality streams.
+type QQAccount struct {
+	UIN       string `json:"uin"`
+	Nickname  string `json:"nickname"`
+	AvatarURL string `json:"avatarUrl"`
+}
+
+// QQPlaylistSummary describes one playlist belonging to or collected by a QQ Music account.
+type QQPlaylistSummary struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	CoverURL   string `json:"coverUrl"`
+	TrackCount int    `json:"trackCount"`
+	Subscribed bool   `json:"subscribed"`
+	DirID      int64  `json:"dirId,omitempty"`
+}
+
+// QQPlaylistTrack holds the track metadata read from a QQ Music playlist.
+type QQPlaylistTrack struct {
+	ID       int64    `json:"id"`
+	MID      string   `json:"mid"`
+	Name     string   `json:"name"`
+	Artists  []string `json:"artists"`
+	Album    string   `json:"album"`
+	AlbumMID string   `json:"albumMid,omitempty"`
+	PicURL   string   `json:"picUrl"`
+	Duration int64    `json:"duration"` // milliseconds
+}
+
+// QQPlaylistDetail is a fetched QQ Music playlist with its full track list.
+type QQPlaylistDetail struct {
+	ID         string
+	Name       string
+	CoverURL   string
+	TrackCount int
+	Tracks     []QQPlaylistTrack
+}
+
+// ToTrack converts a QQ Music playlist track into a directly playable Sonora
+// track backed by QQ Music's playback API (with runtime fallback if unavailable).
+func (t QQPlaylistTrack) ToTrack() Track {
+	artists := make([]Artist, 0, len(t.Artists))
+	for _, name := range t.Artists {
+		if name = strings.TrimSpace(name); name != "" {
+			artists = append(artists, Artist{Name: name})
+		}
+	}
+	id := "qq:" + strings.TrimSpace(t.MID)
+	if t.ID > 0 {
+		id += ":" + strconv.FormatInt(t.ID, 10)
+	}
+	return Track{
+		ID:       id,
+		Name:     t.Name,
+		Artists:  artists,
+		Album:    Album{Name: t.Album, PicURL: t.PicURL},
+		Duration: t.Duration,
+	}
+}
+
+func (t QQPlaylistTrack) ToExternalQuery() ExternalTrackQuery {
+	return ExternalTrackQuery{
+		Name:     t.Name,
+		Artists:  t.Artists,
+		Album:    t.Album,
+		Duration: t.Duration,
+	}
+}
+
+// MatchCandidateForQQ picks the best matching track from candidates
+// (either local/cloud library tracks or Spotify search results) for a QQ Music track.
+func MatchCandidateForQQ(want QQPlaylistTrack, candidates []Track, requirePlayable bool) (Track, bool) {
+	return MatchExternalCandidate(want.ToExternalQuery(), candidates, requirePlayable)
+}
+
+// QQSearchQueries builds prioritized Spotify search queries for a QQ Music track.
+func QQSearchQueries(t QQPlaylistTrack) []string {
+	return ExternalSearchQueries(t.ToExternalQuery())
+}
+
+var (
+	reQQDigits       = regexp.MustCompile(`^\d{4,}$`)
+	reQQPlaylistPath = regexp.MustCompile(`(?i)playlist/(\d+)`)
+	reQQDisstidQuery = regexp.MustCompile(`(?i)(?:disstid|id)=(\d{4,})`)
+	reQQShortURL     = regexp.MustCompile(`https?://(?:c6\.y\.qq\.com|i\.y\.qq\.com|y\.qq\.com)[^\s"']+`)
+	reQQMetaID       = regexp.MustCompile(`(?i)(?:playlist/|disstid=|id=)(\d{4,})`)
+)
+
+// ParseQQPlaylistID extracts a QQ Music playlist ID from a bare numeric ID,
+// a y.qq.com URL, or a share snippet copied from the QQ Music app.
+func ParseQQPlaylistID(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("请输入 QQ 音乐歌单链接或歌单 ID")
+	}
+	if reQQDigits.MatchString(s) {
+		return s, nil
+	}
+	for _, re := range []*regexp.Regexp{reQQPlaylistPath, reQQDisstidQuery} {
+		if m := re.FindStringSubmatch(s); len(m) == 2 {
+			return m[1], nil
+		}
+	}
+	return "", errors.New("无法识别 QQ 音乐歌单链接或 ID")
+}
+
+// ResolveQQPlaylistID parses raw directly or follows a y.qq.com / c6.y.qq.com
+// short share link to recover the underlying playlist ID.
+func ResolveQQPlaylistID(ctx context.Context, raw string) (string, error) {
+	if id, err := ParseQQPlaylistID(raw); err == nil {
+		return id, nil
+	}
+	short := reQQShortURL.FindString(raw)
+	if short == "" {
+		return "", errors.New("无法识别 QQ 音乐歌单链接或 ID")
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, short, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	req.Header.Set("Referer", "https://y.qq.com/")
+	res, err := Client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.Request != nil && res.Request.URL != nil {
+		if id, err := ParseQQPlaylistID(res.Request.URL.String()); err == nil {
+			return id, nil
+		}
+	}
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 512<<10))
+	if m := reQQMetaID.FindStringSubmatch(string(body)); len(m) == 2 {
+		return m[1], nil
+	}
+	return "", errors.New("未能从短链接中解析出 QQ 音乐歌单 ID")
+}
+
+func qqHTTPS(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "http://") {
+		return "https://" + strings.TrimPrefix(raw, "http://")
+	}
+	return raw
+}
+
+func qqCookieMap(cookie string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(cookie, ";") {
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k != "" && v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func normalizeQQUIN(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "o") || strings.HasPrefix(s, "O") {
+		rest := s[1:]
+		if rest != "" && isAllDigits(rest) {
+			s = rest
+		}
+	}
+	if !isAllDigits(s) {
+		return ""
+	}
+	s = strings.TrimLeft(s, "0")
+	return s
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseQQCookieUIN extracts the normalized QQ/WeChat numeric UIN from cookie.
+func ParseQQCookieUIN(cookie string) string {
+	kv := qqCookieMap(cookie)
+	for _, key := range []string{"uin", "p_uin", "wxuin"} {
+		if u := normalizeQQUIN(kv[key]); u != "" {
+			return u
+		}
+	}
+	return ""
+}
+
+func qqCookieAuthKey(cookie string) string {
+	kv := qqCookieMap(cookie)
+	for _, key := range []string{"qqmusic_key", "qm_keyst", "p_skey", "skey"} {
+		if v := strings.TrimSpace(kv[key]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// HasQQAuthCookie reports whether cookie carries both a UIN and an auth ticket.
+func HasQQAuthCookie(cookie string) bool {
+	return ParseQQCookieUIN(cookie) != "" && qqCookieAuthKey(cookie) != ""
+}
+
+func qqGTK(cookie string) int64 {
+	key := qqCookieAuthKey(cookie)
+	if key == "" {
+		return 5381
+	}
+	hash := int64(5381)
+	for i := 0; i < len(key); i++ {
+		hash += (hash << 5) + int64(key[i])
+	}
+	return hash & 0x7fffffff
+}
+
+func decodeQQResponse(b []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 {
+		return nil, errors.New("empty response")
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		return trimmed, nil
+	}
+	// Some QQ Music fcgi endpoints (such as fcg_get_profile_order_asset.fcg)
+	// return 5 zero bytes followed by a raw zlib stream.
+	limit := min(len(b), 16)
+	for i := 0; i+1 < limit; i++ {
+		if b[i] == 0x78 && (b[i+1] == 0x01 || b[i+1] == 0x5e || b[i+1] == 0x9c || b[i+1] == 0xda) {
+			if zr, err := zlib.NewReader(bytes.NewReader(b[i:])); err == nil {
+				out, rerr := io.ReadAll(io.LimitReader(zr, 8<<20))
+				zr.Close()
+				if rerr == nil && len(bytes.TrimSpace(out)) > 0 {
+					return decodeQQResponse(out)
+				}
+			}
+		}
+	}
+	// Unwrap JSONP callback({...}).
+	if open := bytes.IndexByte(trimmed, '('); open > 0 {
+		if close := bytes.LastIndexByte(trimmed, ')'); close > open {
+			inner := bytes.TrimSpace(trimmed[open+1 : close])
+			if len(inner) > 0 && (inner[0] == '{' || inner[0] == '[') {
+				return inner, nil
+			}
+		}
+	}
+	return trimmed, nil
+}
+
+func qqDo(ctx context.Context, method, fullURL, cookie string, body []byte, out any) error {
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var r io.Reader
+	if body != nil {
+		r = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, fullURL, r)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	req.Header.Set("Referer", "https://y.qq.com/")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	res, err := Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("qqmusic: HTTP %d", res.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	decoded, err := decodeQQResponse(raw)
+	if err != nil {
+		return err
+	}
+	var status struct {
+		Code    int    `json:"code"`
+		Subcode int    `json:"subcode"`
+		Msg     string `json:"msg"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(decoded, &status); err != nil {
+		return err
+	}
+	if status.Code != 0 {
+		msg := cmp.Or(strings.TrimSpace(status.Msg), strings.TrimSpace(status.Message))
+		if msg != "" {
+			return fmt.Errorf("qqmusic: code %d (%s)", status.Code, msg)
+		}
+		return fmt.Errorf("qqmusic: code %d", status.Code)
+	}
+	return json.Unmarshal(decoded, out)
+}
+
+// QQAccountInfo returns the signed-in QQ Music user for cookie, or an error
+// if the cookie is not authenticated.
+func QQAccountInfo(ctx context.Context, cookie string) (*QQAccount, error) {
+	uin := ParseQQCookieUIN(cookie)
+	if uin == "" || qqCookieAuthKey(cookie) == "" {
+		return nil, errors.New("未登录 QQ 音乐")
+	}
+	gtk := strconv.FormatInt(qqGTK(cookie), 10)
+
+	// Verify cookie authenticity via collected-playlist asset endpoint, which
+	// rejects unauthenticated requests with code 4000 ("privacy").
+	var authCheck struct {
+		Code int `json:"code"`
+	}
+	qCheck := url.Values{
+		"format":     {"json"},
+		"inCharset":  {"utf8"},
+		"outCharset": {"utf-8"},
+		"cid":        {"205360956"},
+		"userid":     {uin},
+		"reqtype":    {"3"},
+		"sin":        {"0"},
+		"ein":        {"1"},
+		"g_tk":       {gtk},
+	}
+	if err := qqDo(ctx, http.MethodGet, qqMusicCBase+"/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?"+qCheck.Encode(), cookie, nil, &authCheck); err != nil {
+		return nil, errors.New("QQ 音乐登录状态无效或尚未完成登录")
+	}
+
+	var dissRes struct {
+		Data struct {
+			Hostname string `json:"hostname"`
+		} `json:"data"`
+	}
+	qDiss := url.Values{
+		"hostuin":    {uin},
+		"sin":        {"0"},
+		"size":       {"1"},
+		"format":     {"json"},
+		"inCharset":  {"utf8"},
+		"outCharset": {"utf-8"},
+		"g_tk":       {gtk},
+	}
+	_ = qqDo(ctx, http.MethodGet, qqMusicCBase+"/rsc/fcgi-bin/fcg_user_created_diss?"+qDiss.Encode(), cookie, nil, &dissRes)
+
+	nick := strings.TrimSpace(dissRes.Data.Hostname)
+	if nick == "" {
+		nick = "QQ音乐用户"
+	}
+	avatar := ""
+	if len(uin) <= 12 {
+		avatar = "https://q1.qlogo.cn/g?b=qq&nk=" + uin + "&s=100"
+	}
+	return &QQAccount{
+		UIN:       uin,
+		Nickname:  nick,
+		AvatarURL: avatar,
+	}, nil
+}
+
+// QQUserPlaylists lists created (including "我喜欢") and collected playlists for uin.
+func QQUserPlaylists(ctx context.Context, cookie, uin string) ([]QQPlaylistSummary, error) {
+	uin = normalizeQQUIN(uin)
+	if uin == "" {
+		uin = ParseQQCookieUIN(cookie)
+	}
+	if uin == "" {
+		return nil, errors.New("无效的 QQ 音乐账号")
+	}
+	gtk := strconv.FormatInt(qqGTK(cookie), 10)
+	var out []QQPlaylistSummary
+	seen := map[string]bool{}
+
+	const pageSize = 100
+	for sin := 0; sin < 500; sin += pageSize {
+		var res struct {
+			Data struct {
+				Total    int `json:"totoal"` // QQ API typo
+				DissList []struct {
+					DissName  string `json:"diss_name"`
+					DissCover string `json:"diss_cover"`
+					SongCnt   int    `json:"song_cnt"`
+					DirID     int64  `json:"dirid"`
+					TID       int64  `json:"tid"`
+					DirShow   int    `json:"dir_show"`
+				} `json:"disslist"`
+			} `json:"data"`
+		}
+		q := url.Values{
+			"hostuin":    {uin},
+			"sin":        {strconv.Itoa(sin)},
+			"size":       {strconv.Itoa(pageSize)},
+			"format":     {"json"},
+			"inCharset":  {"utf8"},
+			"outCharset": {"utf-8"},
+			"g_tk":       {gtk},
+		}
+		if err := qqDo(ctx, http.MethodGet, qqMusicCBase+"/rsc/fcgi-bin/fcg_user_created_diss?"+q.Encode(), cookie, nil, &res); err != nil {
+			if len(out) > 0 {
+				break
+			}
+			return nil, err
+		}
+		for _, d := range res.Data.DissList {
+			if d.DirID == 205 && d.TID == 0 {
+				// QZone background music placeholder.
+				continue
+			}
+			if d.TID <= 0 {
+				continue
+			}
+			id := strconv.FormatInt(d.TID, 10)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			name := strings.TrimSpace(d.DissName)
+			if d.DirID == 201 && (name == "" || name == "我喜欢") {
+				name = "我喜欢"
+			}
+			out = append(out, QQPlaylistSummary{
+				ID:         id,
+				Name:       name,
+				CoverURL:   qqHTTPS(d.DissCover),
+				TrackCount: d.SongCnt,
+				Subscribed: false,
+				DirID:      d.DirID,
+			})
+		}
+		if len(res.Data.DissList) < pageSize || (res.Data.Total > 0 && sin+len(res.Data.DissList) >= res.Data.Total) {
+			break
+		}
+	}
+
+	// Collected playlists.
+	for sin := 0; sin < 500; sin += pageSize {
+		var res struct {
+			Data struct {
+				TotalDiss int `json:"totaldiss"`
+				CDList    []struct {
+					DissID   json.RawMessage `json:"dissid"`
+					DissName string          `json:"dissname"`
+					Logo     string          `json:"logo"`
+					SongNum  int             `json:"songnum"`
+				} `json:"cdlist"`
+			} `json:"data"`
+		}
+		q := url.Values{
+			"format":     {"json"},
+			"inCharset":  {"utf8"},
+			"outCharset": {"utf-8"},
+			"cid":        {"205360956"},
+			"userid":     {uin},
+			"reqtype":    {"3"},
+			"sin":        {strconv.Itoa(sin)},
+			"ein":        {strconv.Itoa(sin + pageSize - 1)},
+			"g_tk":       {gtk},
+		}
+		if err := qqDo(ctx, http.MethodGet, qqMusicCBase+"/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?"+q.Encode(), cookie, nil, &res); err != nil {
+			break
+		}
+		for _, d := range res.Data.CDList {
+			id := parseRawJSONID(d.DissID)
+			if id == "" || id == "0" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, QQPlaylistSummary{
+				ID:         id,
+				Name:       strings.TrimSpace(d.DissName),
+				CoverURL:   qqHTTPS(d.Logo),
+				TrackCount: d.SongNum,
+				Subscribed: true,
+			})
+		}
+		if len(res.Data.CDList) < pageSize || (res.Data.TotalDiss > 0 && sin+len(res.Data.CDList) >= res.Data.TotalDiss) {
+			break
+		}
+	}
+	return out, nil
+}
+
+func parseRawJSONID(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	s = strings.Trim(s, `"`)
+	return strings.TrimSpace(s)
+}
+
+type qqRawSong struct {
+	ID       int64  `json:"id"`
+	MID      string `json:"mid"`
+	Name     string `json:"name"`
+	Title    string `json:"title"`
+	Interval int64  `json:"interval"` // seconds
+	Singer   []struct {
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	} `json:"singer"`
+	Album struct {
+		Name  string `json:"name"`
+		Title string `json:"title"`
+		MID   string `json:"mid"`
+	} `json:"album"`
+}
+
+func (r qqRawSong) toPlaylistTrack() QQPlaylistTrack {
+	artists := make([]string, 0, len(r.Singer))
+	for _, s := range r.Singer {
+		if name := cmp.Or(strings.TrimSpace(s.Name), strings.TrimSpace(s.Title)); name != "" {
+			artists = append(artists, name)
+		}
+	}
+	albumName := cmp.Or(strings.TrimSpace(r.Album.Name), strings.TrimSpace(r.Album.Title))
+	albumMID := strings.TrimSpace(r.Album.MID)
+	pic := ""
+	if albumMID != "" {
+		pic = "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMID + ".jpg"
+	}
+	return QQPlaylistTrack{
+		ID:       r.ID,
+		MID:      strings.TrimSpace(r.MID),
+		Name:     cmp.Or(strings.TrimSpace(r.Name), strings.TrimSpace(r.Title)),
+		Artists:  artists,
+		Album:    albumName,
+		AlbumMID: albumMID,
+		PicURL:   pic,
+		Duration: r.Interval * 1000,
+	}
+}
+
+// QQPlaylist fetches the playlist metadata and all tracks for disstid.
+func QQPlaylist(ctx context.Context, cookie, id string) (*QQPlaylistDetail, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, errors.New("无效的 QQ 音乐歌单 ID")
+	}
+	gtk := strconv.FormatInt(qqGTK(cookie), 10)
+	const pageSize = 500
+	var detail *QQPlaylistDetail
+	seenMID := map[string]bool{}
+
+	for begin := 0; begin < 5000; begin += pageSize {
+		var res struct {
+			CDList []struct {
+				DissID       json.RawMessage `json:"disstid"`
+				DissName     string          `json:"dissname"`
+				Logo         string          `json:"logo"`
+				SongNum      int             `json:"songnum"`
+				TotalSongNum int             `json:"total_song_num"`
+				SongList     []qqRawSong     `json:"songlist"`
+			} `json:"cdlist"`
+		}
+		q := url.Values{
+			"type":       {"1"},
+			"json":       {"1"},
+			"utf8":       {"1"},
+			"onlysong":   {"0"},
+			"new_format": {"1"},
+			"disstid":    {id},
+			"format":     {"json"},
+			"inCharset":  {"utf8"},
+			"outCharset": {"utf-8"},
+			"song_begin": {strconv.Itoa(begin)},
+			"song_num":   {strconv.Itoa(pageSize)},
+			"g_tk":       {gtk},
+		}
+		if err := qqDo(ctx, http.MethodGet, qqMusicCBase+"/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?"+q.Encode(), cookie, nil, &res); err != nil {
+			if detail != nil && len(detail.Tracks) > 0 {
+				break
+			}
+			return nil, err
+		}
+		if len(res.CDList) == 0 {
+			if detail != nil {
+				break
+			}
+			return nil, errors.New("未找到该 QQ 音乐歌单，可能已被删除或设为私密")
+		}
+		cd := res.CDList[0]
+		total := max(cd.TotalSongNum, cd.SongNum)
+		if detail == nil {
+			resolvedID := cmp.Or(parseRawJSONID(cd.DissID), id)
+			detail = &QQPlaylistDetail{
+				ID:         resolvedID,
+				Name:       strings.TrimSpace(cd.DissName),
+				CoverURL:   qqHTTPS(cd.Logo),
+				TrackCount: total,
+			}
+		}
+		for _, raw := range cd.SongList {
+			tr := raw.toPlaylistTrack()
+			if tr.MID == "" || tr.Name == "" || seenMID[tr.MID] {
+				continue
+			}
+			seenMID[tr.MID] = true
+			detail.Tracks = append(detail.Tracks, tr)
+		}
+		if len(cd.SongList) < pageSize || (total > 0 && begin+len(cd.SongList) >= total) {
+			break
+		}
+	}
+	if detail == nil {
+		return nil, errors.New("未找到该 QQ 音乐歌单")
+	}
+	detail.TrackCount = max(detail.TrackCount, len(detail.Tracks))
+	return detail, nil
+}
+
+var (
+	// ErrQQUnavailable indicates QQ Music returned no playable audio URL for a song.
+	ErrQQUnavailable = errors.New("QQ 音乐该歌曲暂无可用音频")
+	// ErrQQTrialOnly indicates QQ Music only returned a short VIP trial preview.
+	ErrQQTrialOnly = errors.New("QQ 音乐该歌曲仅支持试听")
+)
+
+// QQSongMedia resolves a direct unencrypted audio stream URL for songMID using
+// QQ Music's CgiGetVkey endpoint. If only a trial preview or no URL is returned,
+// it returns ErrQQTrialOnly or ErrQQUnavailable so the caller can fall back to
+// local/cloud or Spotify playback.
+func QQSongMedia(ctx context.Context, cookie, uin, songMID string) (*Media, error) {
+	songMID = strings.TrimSpace(songMID)
+	if songMID == "" {
+		return nil, ErrQQUnavailable
+	}
+	if uin == "" {
+		uin = ParseQQCookieUIN(cookie)
+	}
+	if uin == "" {
+		uin = "0"
+	}
+	uinNum, _ := strconv.ParseInt(uin, 10, 64)
+	filenames := []string{
+		"M800" + songMID + ".mp3",
+		"M500" + songMID + ".mp3",
+		"C400" + songMID + ".m4a",
+	}
+	payload := map[string]any{
+		"req_0": map[string]any{
+			"module": "vkey.GetVkeyServer",
+			"method": "CgiGetVkey",
+			"param": map[string]any{
+				"guid":      "1429839143",
+				"songmid":   []string{songMID, songMID, songMID},
+				"songtype":  []int{0, 0, 0},
+				"filename":  filenames,
+				"uin":       uin,
+				"loginflag": 1,
+				"platform":  "20",
+			},
+		},
+		"comm": map[string]any{
+			"uin":    uinNum,
+			"format": "json",
+			"ct":     24,
+			"cv":     0,
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Req0 struct {
+			Code int `json:"code"`
+			Data struct {
+				SIP         []string `json:"sip"`
+				MidURLInfo  []struct {
+					SongMID  string `json:"songmid"`
+					Filename string `json:"filename"`
+					PURL     string `json:"purl"`
+					Result   int    `json:"result"`
+				} `json:"midurlinfo"`
+			} `json:"data"`
+		} `json:"req_0"`
+	}
+	if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, body, &res); err != nil {
+		return nil, err
+	}
+	if res.Req0.Code != 0 {
+		return nil, ErrQQUnavailable
+	}
+	baseSIP := ""
+	for _, s := range res.Req0.Data.SIP {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if strings.HasPrefix(s, "https://") {
+			baseSIP = s
+			break
+		}
+		if baseSIP == "" {
+			baseSIP = s
+		}
+	}
+	if baseSIP == "" {
+		baseSIP = "https://isure.stream.qqmusic.qq.com/"
+	}
+	if !strings.HasSuffix(baseSIP, "/") {
+		baseSIP += "/"
+	}
+
+	sawTrial := false
+	for _, info := range res.Req0.Data.MidURLInfo {
+		purl := strings.TrimSpace(info.PURL)
+		if purl == "" {
+			continue
+		}
+		if strings.HasPrefix(purl, "RS02") || strings.HasPrefix(purl, "O4M") {
+			sawTrial = true
+			continue
+		}
+		streamURL := baseSIP + strings.TrimPrefix(purl, "/")
+		return &Media{
+			File: streamURL,
+			Headers: map[string]string{
+				"Referer":    "https://y.qq.com/",
+				"User-Agent": UserAgent,
+			},
+		}, nil
+	}
+	if sawTrial {
+		return nil, ErrQQTrialOnly
+	}
+	return nil, ErrQQUnavailable
+}
+
+// QQMusicLyricsByMID fetches timed/plain lyrics and optional Chinese translation
+// directly for a known QQ Music songmid.
+func QQMusicLyricsByMID(mid string) (synced, translation, plain string, err error) {
+	mid = strings.TrimSpace(mid)
+	if mid == "" {
+		return "", "", "", nil
+	}
+	var res struct {
+		Lyric string `json:"lyric"`
+		Trans string `json:"trans"`
+	}
+	q := url.Values{
+		"songmid":  {mid},
+		"format":   {"json"},
+		"nobase64": {"1"},
+	}
+	if err := qqDo(context.Background(), http.MethodGet, qqMusicCBase+"/lyric/fcgi-bin/fcg_query_lyric_new.fcg?"+q.Encode(), "", nil, &res); err != nil {
+		return "", "", "", err
+	}
+	lrc := strings.TrimSpace(res.Lyric)
+	tr := strings.TrimSpace(res.Trans)
+	if lrc == "" {
+		return "", "", "", nil
+	}
+	if lrcTimed.MatchString(lrc) {
+		if !lrcTimed.MatchString(tr) {
+			tr = ""
+		}
+		return lrc, tr, "", nil
+	}
+	return "", "", lrc, nil
+}

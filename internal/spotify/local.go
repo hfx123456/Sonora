@@ -41,12 +41,38 @@ func (t *Track) NetEaseID() int64 {
 	return id
 }
 
+func (t *Track) QQMusic() bool {
+	return strings.HasPrefix(t.ID, "qq:")
+}
+
+func (t *Track) QQMusicMID() string {
+	if !t.QQMusic() {
+		return ""
+	}
+	rest := strings.TrimPrefix(t.ID, "qq:")
+	mid, _, _ := strings.Cut(rest, ":")
+	return strings.TrimSpace(mid)
+}
+
+func (t *Track) QQMusicSongID() int64 {
+	if !t.QQMusic() {
+		return 0
+	}
+	rest := strings.TrimPrefix(t.ID, "qq:")
+	_, rawID, ok := strings.Cut(rest, ":")
+	if !ok {
+		return 0
+	}
+	id, _ := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
+	return id
+}
+
 func (t *Track) Cloud() bool {
 	return t.CloudURL != "" || strings.HasPrefix(t.ID, "cloud:")
 }
 
 func (t *Track) Local() bool {
-	return t.LocalPath != "" || t.CloudURL != "" || t.NetEase() || strings.HasPrefix(t.ID, "local:") || strings.HasPrefix(t.ID, "cloud:") || strings.HasPrefix(t.ID, "spotify:local:")
+	return t.LocalPath != "" || t.CloudURL != "" || t.NetEase() || t.QQMusic() || strings.HasPrefix(t.ID, "local:") || strings.HasPrefix(t.ID, "cloud:") || strings.HasPrefix(t.ID, "spotify:local:")
 }
 
 func MatchLocal(uri string) (Track, bool) {

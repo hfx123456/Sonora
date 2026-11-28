@@ -57,20 +57,17 @@ func uncachedTrackLyrics(track spotify.Track) []lyrics.Line {
 			log.Printf("lyrics: netease %d: %v", id, err)
 			return nil
 		}
-		var lines []lyrics.Line
-		if synced != "" {
-			lines = lyrics.Build(synced, tr, "")
-		} else if plain != "" {
-			for _, line := range strings.Split(plain, "\n") {
-				if line = strings.TrimSpace(line); line != "" {
-					lines = append(lines, lyrics.Line{Text: line, Unsynced: true})
-				}
-			}
+		return buildExternalLyricsLines(synced, tr, plain)
+	}
+	if mid := track.QQMusicMID(); mid != "" {
+		synced, tr, plain, err := spotify.QQMusicLyricsByMID(mid)
+		if err != nil {
+			log.Printf("lyrics: qqmusic %s: %v", mid, err)
+			return nil
 		}
-		if SimplifyLyrics && lyrics.Chinese(lines) {
-			lyrics.Simplify(lines)
+		if lines := buildExternalLyricsLines(synced, tr, plain); len(lines) > 0 {
+			return lines
 		}
-		return lines
 	}
 	if track.Local() {
 		text := localmusic.Lyrics(track)
@@ -101,6 +98,23 @@ func uncachedTrackLyrics(track spotify.Track) []lyrics.Line {
 		decorated = rename(decorated, spotify.Decorate)
 	}
 	return localize(decorated, lines, netEaseTranslator(lines))
+}
+
+func buildExternalLyricsLines(synced, tr, plain string) []lyrics.Line {
+	var lines []lyrics.Line
+	if synced != "" {
+		lines = lyrics.Build(synced, tr, "")
+	} else if plain != "" {
+		for _, line := range strings.Split(plain, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				lines = append(lines, lyrics.Line{Text: line, Unsynced: true})
+			}
+		}
+	}
+	if SimplifyLyrics && lyrics.Chinese(lines) {
+		lyrics.Simplify(lines)
+	}
+	return lines
 }
 
 func netEaseTranslator(lines []lyrics.Line) func(spotify.Track) (string, string, error) {

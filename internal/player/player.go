@@ -98,6 +98,10 @@ type Player struct {
 	// NetEase's audio API first, and falling back to local/cloud or Spotify
 	// when the track is unavailable or trial-only on NetEase.
 	ResolveNetEase func(ctx context.Context, t spotify.Track) (*spotify.Media, error)
+	// ResolveQQMusic, if set, resolves a QQ Music track for playback: trying
+	// QQ Music's audio API first, and falling back to local/cloud or Spotify
+	// when the track is unavailable or trial-only on QQ Music.
+	ResolveQQMusic func(ctx context.Context, t spotify.Track) (*spotify.Media, error)
 	smartGen     int
 	smartFeeding bool
 	smartAdded   map[string]bool
@@ -457,7 +461,7 @@ func (p *Player) failed(msg string, licence int, wait time.Duration) {
 // connections now and then answers between its drops; on it went, three
 // tracks failed as the identity could not be renewed, and it stopped.
 func (p *Player) unlessOffline(flaky bool, then func()) {
-	if p.track != nil && p.track.Local() && !p.track.Cloud() && !p.track.NetEase() {
+	if p.track != nil && p.track.Local() && !p.track.Cloud() && !p.track.NetEase() && !p.track.QQMusic() {
 		p.stop()
 		then()
 		return
@@ -1594,6 +1598,16 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			defer cancel()
 			return resolveNetEase(ctx, t)
 		}
+	} else if t.QQMusic() {
+		resolveQQ := p.ResolveQQMusic
+		resolveMedia = func(string) (*spotify.Media, error) {
+			if resolveQQ == nil {
+				return nil, errors.New("QQ 音乐音源解析器未初始化")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			return resolveQQ(ctx, t)
+		}
 	} else if t.Cloud() {
 		resolveMedia = func(string) (*spotify.Media, error) {
 			if t.CloudURL == "" {
@@ -1671,12 +1685,12 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 					p.throttled(thr.Wait)
 					return
 				}
-				if t.Local() && !t.Cloud() && !t.NetEase() {
+				if t.Local() && !t.Cloud() && !t.NetEase() && !t.QQMusic() {
 					p.err, p.playing = "本地文件无法读取，请下载到本机后重新扫描", false
 					p.sync()
 					return
 				}
-				if t.Cloud() || t.NetEase() {
+				if t.Cloud() || t.NetEase() || t.QQMusic() {
 					p.unlessOffline(netFault(err), func() {
 						if len(p.order) == 0 {
 							p.playing = false
@@ -1684,9 +1698,12 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 							return
 						}
 						curAt := min(max(p.at, 0), len(p.order)-1)
-						if t.NetEase() {
+						switch {
+						case t.NetEase():
 							p.err = "网易云歌曲暂时无法播放"
-						} else {
+						case t.QQMusic():
+							p.err = "QQ 音乐歌曲暂时无法播放"
+						default:
 							p.err = "云盘歌曲暂时无法播放"
 						}
 						p.skip(curAt, skipped)

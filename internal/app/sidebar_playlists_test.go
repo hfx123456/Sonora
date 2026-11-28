@@ -259,6 +259,7 @@ func TestSidebarSectionAlignmentAndCompactCollapsedSpacing(t *testing.T) {
 	a.settings.SidebarCollapsed = map[string]bool{
 		sidebarSectionMine:     true,
 		sidebarSectionNetEase:  true,
+		sidebarSectionQQ:       true,
 		sidebarSectionHybrid:   true,
 		sidebarSectionSaved:    true,
 		sidebarSectionFollowed: true,
@@ -271,23 +272,25 @@ func TestSidebarSectionAlignmentAndCompactCollapsedSpacing(t *testing.T) {
 	likedRow, ok2 := tt.Find("我喜欢的音乐")
 	mineHdr, ok3 := tt.Find("Spotify 歌单")
 	neHdr, okN := tt.Find("网易云歌单")
+	qqHdr, okQ := tt.Find("QQ 音乐歌单")
 	hybridHdr, okH := tt.Find("混合歌单")
 	savedHdr, ok4 := tt.Find("我的收藏")
 	followedHdr, ok5 := tt.Find("关注的艺人")
-	if !ok1 || !ok2 || !ok3 || !okN || !okH || !ok4 || !ok5 {
-		t.Fatalf("missing elements: %v %v %v %v %v %v %v", ok1, ok2, ok3, okN, okH, ok4, ok5)
+	if !ok1 || !ok2 || !ok3 || !okN || !okQ || !okH || !ok4 || !ok5 {
+		t.Fatalf("missing elements: %v %v %v %v %v %v %v %v", ok1, ok2, ok3, okN, okQ, okH, ok4, ok5)
 	}
-	if pinHdr.X != likedRow.X || mineHdr.X != likedRow.X || neHdr.X != likedRow.X || hybridHdr.X != likedRow.X || savedHdr.X != likedRow.X {
-		t.Fatalf("left edges misaligned: pinHdr.X=%v likedRow.X=%v mineHdr.X=%v neHdr.X=%v hybridHdr.X=%v savedHdr.X=%v",
-			pinHdr.X, likedRow.X, mineHdr.X, neHdr.X, hybridHdr.X, savedHdr.X)
+	if pinHdr.X != likedRow.X || mineHdr.X != likedRow.X || neHdr.X != likedRow.X || qqHdr.X != likedRow.X || hybridHdr.X != likedRow.X || savedHdr.X != likedRow.X {
+		t.Fatalf("left edges misaligned: pinHdr.X=%v likedRow.X=%v mineHdr.X=%v neHdr.X=%v qqHdr.X=%v hybridHdr.X=%v savedHdr.X=%v",
+			pinHdr.X, likedRow.X, mineHdr.X, neHdr.X, qqHdr.X, hybridHdr.X, savedHdr.X)
 	}
 	// Collapsed consecutive headers must stay compact (<= 8px gap, not 24px).
 	gapN := neHdr.Y - (mineHdr.Y + mineHdr.H)
-	gap0 := hybridHdr.Y - (neHdr.Y + neHdr.H)
+	gapQ := qqHdr.Y - (neHdr.Y + neHdr.H)
+	gap0 := hybridHdr.Y - (qqHdr.Y + qqHdr.H)
 	gap1 := savedHdr.Y - (hybridHdr.Y + hybridHdr.H)
 	gap2 := followedHdr.Y - (savedHdr.Y + savedHdr.H)
-	if gapN < 0 || gapN > 8 || gap0 < 0 || gap0 > 8 || gap1 < 0 || gap1 > 8 || gap2 < 0 || gap2 > 8 {
-		t.Fatalf("collapsed section spacing too large: gapN=%v gap0=%v gap1=%v gap2=%v", gapN, gap0, gap1, gap2)
+	if gapN < 0 || gapN > 8 || gapQ < 0 || gapQ > 8 || gap0 < 0 || gap0 > 8 || gap1 < 0 || gap1 > 8 || gap2 < 0 || gap2 > 8 {
+		t.Fatalf("collapsed section spacing too large: gapN=%v gapQ=%v gap0=%v gap1=%v gap2=%v", gapN, gapQ, gap0, gap1, gap2)
 	}
 
 	if out := os.Getenv("SIDEBAR_SNAP"); out != "" {

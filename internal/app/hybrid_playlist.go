@@ -165,9 +165,9 @@ func buildHybridHydrationIndex(localTracks []spotify.Track) hybridHydrationIndex
 func hydrateHybridTrack(tr spotify.Track, idx hybridHydrationIndex, signedIn, cloudOffline bool) spotify.Track {
 	uid := tr.UID
 	switch {
-	case tr.NetEase():
-		// Direct NetEase tracks play via NetEase's audio API by default and
-		// automatically fall back to local/cloud or Spotify at playback time.
+	case tr.NetEase() || tr.QQMusic():
+		// Direct NetEase and QQ Music tracks play via their own audio APIs by default
+		// and automatically fall back to local/cloud or Spotify at playback time.
 		tr.Unplayable = false
 		tr.LocalError = ""
 	case tr.Cloud():
@@ -487,6 +487,8 @@ func hybridTrackSourceLabel(tr *spotify.Track) (label string, offlineCached bool
 	switch {
 	case strings.HasPrefix(tr.ID, "netease:"):
 		return "网易云", false
+	case strings.HasPrefix(tr.ID, "qq:"):
+		return "QQ 音乐", false
 	case tr.Cloud():
 		return cmp.Or(strings.TrimSpace(tr.CloudSource), "云盘"), localmusic.CachedCloudAudio(tr.ID) != ""
 	case tr.Local():
@@ -693,6 +695,10 @@ func (a *app) importPlaylistIntoHybrid(srcID, dstHybridID string) {
 		a.importNetEasePlaylistIntoHybrid(srcID, neID, dstHybridID)
 		return
 	}
+	if qqID := spotify.ParseQQPlaylistURI(srcID); qqID != "" {
+		a.importQQPlaylistIntoHybrid(srcID, qqID, dstHybridID)
+		return
+	}
 	user := ""
 	if a.profile != nil {
 		user = a.profile.UserID
@@ -806,6 +812,24 @@ func (a *app) hybridImportSourcesMenu(m *ui.Menu, dstHybridID string) {
 	} else {
 		if m.Item("从网易云歌单导入…").Chosen() {
 			a.openNetEaseImport(dstHybridID)
+		}
+	}
+	if len(a.qqLists) > 0 {
+		m.Submenu("QQ 音乐歌单", func(m *ui.Menu) {
+			if m.Item("粘贴链接或登录其他账号…").Chosen() {
+				a.openQQImport(dstHybridID)
+			}
+			m.Separator()
+			for i := range a.qqLists {
+				pl := &a.qqLists[i]
+				if m.Item(pl.Name).Chosen() {
+					a.importPlaylistIntoHybrid(pl.ID, dstHybridID)
+				}
+			}
+		})
+	} else {
+		if m.Item("从 QQ 音乐歌单导入…").Chosen() {
+			a.openQQImport(dstHybridID)
 		}
 	}
 	addedAny := true

@@ -856,6 +856,7 @@ const (
 	sidebarSectionPinned   = "pinned"
 	sidebarSectionMine     = "mine"
 	sidebarSectionNetEase  = "netease"
+	sidebarSectionQQ       = "qq"
 	sidebarSectionHybrid   = "hybrid"
 	sidebarSectionSaved    = "saved"
 	sidebarSectionFollowed = "followed"
@@ -897,6 +898,7 @@ func (a *app) isPlaylistPinned(id string) bool {
 func (a *app) inLibrary(id string) bool {
 	return slices.ContainsFunc(a.mine, func(pl spotify.Playlist) bool { return pl.ID == id }) ||
 		slices.ContainsFunc(a.neteaseLists, func(pl spotify.Playlist) bool { return pl.ID == id }) ||
+		slices.ContainsFunc(a.qqLists, func(pl spotify.Playlist) bool { return pl.ID == id }) ||
 		slices.ContainsFunc(a.hybrids, func(pl spotify.Playlist) bool { return pl.ID == id }) ||
 		slices.ContainsFunc(a.saved, func(pl spotify.Playlist) bool { return pl.ID == id })
 }
@@ -971,6 +973,11 @@ func (a *app) pinnedPlaylists() []pinnedEntry {
 		if i := slices.IndexFunc(a.neteaseLists, func(pl spotify.Playlist) bool { return pl.ID == id }); i >= 0 {
 			seen[id] = true
 			out = append(out, pinnedEntry{pl: &a.neteaseLists[i], mine: false})
+			continue
+		}
+		if i := slices.IndexFunc(a.qqLists, func(pl spotify.Playlist) bool { return pl.ID == id }); i >= 0 {
+			seen[id] = true
+			out = append(out, pinnedEntry{pl: &a.qqLists[i], mine: false})
 			continue
 		}
 		if i := slices.IndexFunc(a.hybrids, func(pl spotify.Playlist) bool { return pl.ID == id }); i >= 0 {
@@ -1099,13 +1106,17 @@ func (a *app) myPlaylists(c *ui.Context, section, title string, lists []spotify.
 	return true, true
 }
 
-// neteasePlaylistsSection lists dedicated NetEase Cloud Music playlists in the
-// sidebar (from the signed-in NetEase account and any manually added links).
-func (a *app) neteasePlaylistsSection(c *ui.Context, prevHadItems bool) (shown, expanded bool) {
+func (a *app) externalPlaylistsSection(
+	c *ui.Context,
+	prevHadItems bool,
+	sectionID, sectionTitle, addKey, addLabel, addTooltip, connectKey, connectLabel, gridKey string,
+	lists []spotify.Playlist,
+	onOpen func(),
+) (shown, expanded bool) {
 	trailing := func() {
 		p := a.pal
-		add := ui.ButtonBase(c.Key("add-netease")).Size(26, 26).Margin(0, 3, 0, 0).Shrink(0).Center().Radius(7).
-			FocusRing(false).Label("添加网易云歌单").Tooltip("登录或添加网易云歌单")
+		add := ui.ButtonBase(c.Key(addKey)).Size(26, 26).Margin(0, 3, 0, 0).Shrink(0).Center().Radius(7).
+			FocusRing(false).Label(addLabel).Tooltip(addTooltip)
 		fg := p.muted
 		if add.Hovered() {
 			add.Background(p.hover)
@@ -1113,38 +1124,66 @@ func (a *app) neteasePlaylistsSection(c *ui.Context, prevHadItems bool) (shown, 
 		}
 		add.Children(func() { ui.Icon(c, iconPlus).Size(14, 14).TextColor(fg) })
 		if add.Clicked() {
-			a.openNetEaseImport("")
+			onOpen()
 		}
 	}
-	if a.sidebarSectionHeader(c, sidebarSectionNetEase, "网易云歌单", len(a.neteaseLists), prevHadItems, trailing) {
+	if a.sidebarSectionHeader(c, sectionID, sectionTitle, len(lists), prevHadItems, trailing) {
 		return true, false
 	}
-	if len(a.neteaseLists) == 0 {
-		btn := ui.ButtonBase(c.Key("sidebar-netease-connect")).Height(28).PaddingX(10).Radius(8).
-			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label("登录或添加网易云歌单…")
+	if len(lists) == 0 {
+		btn := ui.ButtonBase(c.Key(connectKey)).Height(28).PaddingX(10).Radius(8).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(connectLabel)
 		if btn.Hovered() {
 			btn.Background(a.pal.hover)
 		}
 		btn.Children(func() {
-			ui.Text(c, "登录或添加网易云歌单…").FontSize(12).FontWeight(500).TextColor(a.pal.accent).SingleLine()
+			ui.Text(c, connectLabel).FontSize(12).FontWeight(500).TextColor(a.pal.accent).SingleLine()
 		})
 		if btn.Clicked() {
-			a.openNetEaseImport("")
+			onOpen()
 		}
 		return true, true
 	}
 	if a.settings.MyPlaylistGrid {
-		ui.Grid(c.Key("netease-grid")).Columns(2).Gap(6).Children(func() {
-			for i := range a.neteaseLists {
-				a.myPlaylist(c, &a.neteaseLists[i], false, true, false, -1, 0)
+		ui.Grid(c.Key(gridKey)).Columns(2).Gap(6).Children(func() {
+			for i := range lists {
+				a.myPlaylist(c, &lists[i], false, true, false, -1, 0)
 			}
 		})
 		return true, true
 	}
-	for i := range a.neteaseLists {
-		a.myPlaylist(c, &a.neteaseLists[i], false, false, false, -1, 0)
+	for i := range lists {
+		a.myPlaylist(c, &lists[i], false, false, false, -1, 0)
 	}
 	return true, true
+}
+
+// neteasePlaylistsSection lists dedicated NetEase Cloud Music playlists in the
+// sidebar (from the signed-in NetEase account and any manually added links).
+func (a *app) neteasePlaylistsSection(c *ui.Context, prevHadItems bool) (shown, expanded bool) {
+	return a.externalPlaylistsSection(
+		c, prevHadItems,
+		sidebarSectionNetEase, "网易云歌单",
+		"add-netease", "添加网易云歌单", "登录或添加网易云歌单",
+		"sidebar-netease-connect", "登录或添加网易云歌单…",
+		"netease-grid",
+		a.neteaseLists,
+		func() { a.openNetEaseImport("") },
+	)
+}
+
+// qqPlaylistsSection lists dedicated QQ Music playlists in the sidebar
+// (from the signed-in QQ Music account and any manually added links).
+func (a *app) qqPlaylistsSection(c *ui.Context, prevHadItems bool) (shown, expanded bool) {
+	return a.externalPlaylistsSection(
+		c, prevHadItems,
+		sidebarSectionQQ, "QQ 音乐歌单",
+		"add-qq", "添加 QQ 音乐歌单", "登录或添加 QQ 音乐歌单",
+		"sidebar-qq-connect", "登录或添加 QQ 音乐歌单…",
+		"qq-grid",
+		a.qqLists,
+		func() { a.openQQImport("") },
+	)
 }
 
 // hybridPlaylistsSection lists locally stored hybrid playlists in the sidebar.
@@ -1168,7 +1207,7 @@ func (a *app) hybridPlaylistsSection(c *ui.Context, prevHadItems bool) (shown, e
 		return true, false
 	}
 	if len(a.hybrids) == 0 {
-		ui.Text(c, "可混排 Spotify、网易云、本机与云盘歌曲").FontSize(11.5).TextColor(a.pal.faint).Padding(4, 10, 4, 10)
+		ui.Text(c, "可混排 Spotify、网易云、QQ 音乐、本机与云盘歌曲").FontSize(11.5).TextColor(a.pal.faint).Padding(4, 10, 4, 10)
 		return true, true
 	}
 	if a.settings.MyPlaylistGrid {
@@ -1258,6 +1297,9 @@ func (a *app) myPlaylist(c *ui.Context, pl *spotify.Playlist, mine, grid, pinned
 				if m.Item("从网易云歌单导入…").Chosen() {
 					a.openNetEaseImport(pl.ID)
 				}
+				if m.Item("从 QQ 音乐歌单导入…").Chosen() {
+					a.openQQImport(pl.ID)
+				}
 				if m.Item("打乱顺序").Chosen() {
 					a.shuffleHybridPlaylist(pl.ID)
 				}
@@ -1273,6 +1315,15 @@ func (a *app) myPlaylist(c *ui.Context, pl *spotify.Playlist, mine, grid, pinned
 			m.Separator()
 			if m.Item("从列表移除").Chosen() {
 				a.removeNetEasePlaylist(pl.ID)
+			}
+		case pl.QQMusic():
+			m.Separator()
+			if m.Item("刷新歌单").Chosen() {
+				a.requestPlaylist(pl.ID, false, true)
+			}
+			m.Separator()
+			if m.Item("从列表移除").Chosen() {
+				a.removeQQPlaylist(pl.ID)
 			}
 		case mine && !pl.Liked():
 			m.Separator()

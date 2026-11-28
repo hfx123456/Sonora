@@ -287,6 +287,8 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 				kind = "本机混合歌单"
 			case pl.NetEase():
 				kind = "网易云歌单"
+			case pl.QQMusic():
+				kind = "QQ 音乐歌单"
 			case strings.HasPrefix(pl.ID, "spotify:album:"):
 				kind = "专辑"
 			case strings.HasPrefix(pl.ID, "spotify:show:"):
@@ -343,13 +345,13 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 						a.playFrom(spotify.HomeItem{List: pl}, tracks, randomPlayable(tracks))
 					}
 				}
-				if pl.NetEase() {
-					toHybrid := a.secondaryPillButton(c.Key("netease-to-hybrid"), iconPlus, "加入混合歌单")
+				if pl.NetEase() || pl.QQMusic() {
+					toHybrid := a.secondaryPillButton(c.Key("ext-to-hybrid"), iconPlus, "加入混合歌单")
 					toHybrid.Menu(func(m *ui.Menu) {
 						a.playlistToHybridMenuItems(m, pl)
 					})
 				}
-				if a.profile != nil && !pl.Liked() && !pl.NetEase() && a.editable(pl.ID) == nil {
+				if a.profile != nil && !pl.Liked() && !pl.NetEase() && !pl.QQMusic() && a.editable(pl.ID) == nil {
 					icon, label := iconPlus, "收藏"
 					if a.isSaved(pl.ID) {
 						icon, label = iconCheck, "已收藏"
@@ -376,6 +378,15 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 							}
 							if m.Item("从列表移除").Chosen() {
 								a.removeNetEasePlaylist(pl.ID)
+							}
+							hasTop = true
+						}
+						if pl.QQMusic() {
+							if m.Item("刷新歌单").Chosen() {
+								a.requestPlaylist(pl.ID, false, true)
+							}
+							if m.Item("从列表移除").Chosen() {
+								a.removeQQPlaylist(pl.ID)
 							}
 							hasTop = true
 						}

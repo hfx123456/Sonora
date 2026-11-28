@@ -2,10 +2,7 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -14,7 +11,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"vinyl/internal/localmusic"
 	"vinyl/internal/spotify"
 )
 
@@ -55,13 +51,9 @@ type neteaseImportState struct {
 }
 
 type neteasePlaybackCache struct {
-	mu                   sync.RWMutex
-	cachedCookie         string
-	cookieLoaded         bool
-	spotifyFallback      map[int64]string    // netease song ID -> resolved Spotify track URI
-	spotifyMissedUntil   map[int64]time.Time // netease song ID -> avoid re-searching Spotify after miss
-	spotifyCooldownUntil time.Time           // global cooldown after Spotify returns HTTP 429
-	resolvedSource       map[int64]string    // netease song ID -> human-readable active playback source
+	mu           sync.RWMutex
+	cachedCookie string
+	cookieLoaded bool
 }
 
 var neteaseCacheInitMu sync.Mutex
@@ -70,47 +62,9 @@ func (a *app) neteaseCache() *neteasePlaybackCache {
 	neteaseCacheInitMu.Lock()
 	defer neteaseCacheInitMu.Unlock()
 	if a.netease.cache == nil {
-		a.netease.cache = &neteasePlaybackCache{
-			spotifyFallback:    map[int64]string{},
-			spotifyMissedUntil: map[int64]time.Time{},
-			resolvedSource:     map[int64]string{},
-		}
+		a.netease.cache = &neteasePlaybackCache{}
 	}
 	return a.netease.cache
-}
-
-func (a *app) setNetEaseResolvedSource(id int64, source string) {
-	if id <= 0 {
-		return
-	}
-	c := a.neteaseCache()
-	c.mu.Lock()
-	if c.resolvedSource == nil {
-		c.resolvedSource = map[int64]string{}
-	}
-	c.resolvedSource[id] = source
-	c.mu.Unlock()
-}
-
-func (a *app) trackSourceDisplay(tr *spotify.Track) string {
-	if tr == nil {
-		return ""
-	}
-	if id := tr.NetEaseID(); id > 0 {
-		c := a.neteaseCache()
-		c.mu.RLock()
-		src := c.resolvedSource[id]
-		c.mu.RUnlock()
-		if src != "" {
-			return src
-		}
-		return "网易云"
-	}
-	label, cached := hybridTrackSourceLabel(tr)
-	if cached {
-		return label + "（已缓存）"
-	}
-	return label
 }
 
 func (a *app) syncNetEaseCookieCache(cookie string) {
@@ -742,154 +696,19 @@ func (a *app) resolveNetEasePlayback(ctx context.Context, tr spotify.Track) (*sp
 		return nil, spotify.ErrNetEaseUnavailable
 	}
 
-	// 1. Try NetEase direct playback first.
 	cookie := a.neteasePlaybackCookie()
 	media, neErr := fetchNetEaseSongMedia(ctx, cookie, id)
 	if neErr == nil && media != nil {
 		if media.Duration <= 0 {
 			media.Duration = tr.Length()
 		}
-		a.setNetEaseResolvedSource(id, "网易云")
+		a.setExternalResolvedSource(tr.ID, "网易云")
 		return media, nil
 	}
-
-	want := trackToNetEaseQuery(tr)
-
-	// 2. Fallback to local or cloud library if the user already has this song.
-	if localSnap := spotify.LocalTracksSnapshot(); len(localSnap) > 0 {
-		if hit, ok := spotify.MatchCandidateForNetEase(want, localSnap, false); ok {
-			if m, err := resolveLocalOrCloudFallback(ctx, hit); err == nil && m != nil {
-				src, _ := hybridTrackSourceLabel(&hit)
-				a.setNetEaseResolvedSource(id, "网易云（已切换 "+src+"）")
-				log.Printf("netease: %q (%d) unavailable (%v), playing local/cloud fallback %s", tr.Name, id, neErr, hit.ID)
-				return m, nil
-			}
-		}
+	if neErr == nil {
+		neErr = spotify.ErrNetEaseUnavailable
 	}
-
-	// 3. Fallback to Spotify playback (using cached URI when available).
-	cache := a.neteaseCache()
-	now := time.Now()
-	cache.mu.RLock()
-	cachedURI := cache.spotifyFallback[id]
-	cooldownUntil := cache.spotifyCooldownUntil
-	missedUntil := cache.spotifyMissedUntil[id]
-	cache.mu.RUnlock()
-
-	recordThrottle := func(err error) bool {
-		var thr *spotify.Throttled
-		if !errors.As(err, &thr) {
-			return false
-		}
-		wait := thr.Wait
-		if wait < 30*time.Second {
-			wait = 30 * time.Second
-		}
-		cache.mu.Lock()
-		if until := time.Now().Add(wait); until.After(cache.spotifyCooldownUntil) {
-			cache.spotifyCooldownUntil = until
-		}
-		cache.mu.Unlock()
-		return true
-	}
-
-	if cachedURI != "" && !now.Before(cooldownUntil) {
-		m, err := resolveSpotifyForNetEase(cachedURI)
-		if err == nil && m != nil {
-			a.setNetEaseResolvedSource(id, "网易云（已切换 Spotify）")
-			log.Printf("netease: %q (%d) unavailable (%v), playing cached Spotify fallback %s", tr.Name, id, neErr, cachedURI)
-			return m, nil
-		}
-		if recordThrottle(err) {
-			return nil, err
-		}
-	}
-
-	if !now.Before(cooldownUntil) && !now.Before(missedUntil) {
-		throttled := false
-		for _, q := range spotify.NetEaseSearchQueries(want) {
-			if ctx.Err() != nil {
-				break
-			}
-			results, err := searchSpotifyForNetEase(q, 8)
-			if err != nil {
-				if recordThrottle(err) {
-					throttled = true
-					return nil, err
-				}
-				continue
-			}
-			if hit, ok := spotify.MatchCandidateForNetEase(want, results, true); ok {
-				uri := hit.URI()
-				m, err := resolveSpotifyForNetEase(uri)
-				if err == nil && m != nil {
-					cache.mu.Lock()
-					cache.spotifyFallback[id] = uri
-					delete(cache.spotifyMissedUntil, id)
-					cache.mu.Unlock()
-					a.setNetEaseResolvedSource(id, "网易云（已切换 Spotify）")
-					log.Printf("netease: %q (%d) unavailable (%v), playing Spotify fallback %s (%s)", tr.Name, id, neErr, hit.Name, uri)
-					return m, nil
-				}
-				if recordThrottle(err) {
-					return nil, err
-				}
-			}
-		}
-		if !throttled && ctx.Err() == nil {
-			cache.mu.Lock()
-			if cache.spotifyMissedUntil == nil {
-				cache.spotifyMissedUntil = map[int64]time.Time{}
-			}
-			cache.spotifyMissedUntil[id] = time.Now().Add(10 * time.Minute)
-			cache.mu.Unlock()
-		}
-	}
-
-	if neErr != nil {
-		return nil, neErr
-	}
-	return nil, spotify.ErrNetEaseUnavailable
-}
-
-func trackToNetEaseQuery(tr spotify.Track) spotify.NetEasePlaylistTrack {
-	artists := make([]string, 0, len(tr.Artists))
-	for _, ar := range tr.Artists {
-		if name := strings.TrimSpace(ar.Name); name != "" {
-			artists = append(artists, name)
-		}
-	}
-	return spotify.NetEasePlaylistTrack{
-		ID:       tr.NetEaseID(),
-		Name:     tr.Name,
-		Artists:  artists,
-		Album:    tr.Album.Name,
-		PicURL:   tr.Album.PicURL,
-		Duration: tr.Duration,
-	}
-}
-
-func resolveLocalOrCloudFallback(ctx context.Context, hit spotify.Track) (*spotify.Media, error) {
-	if hit.Cloud() {
-		if cached := localmusic.CachedCloudAudio(hit.ID); cached != "" {
-			return &spotify.Media{LocalPath: cached, Duration: hit.Length()}, nil
-		}
-		if hit.CloudURL == "" {
-			return nil, errors.New("empty cloud url")
-		}
-		streamURL, headers, err := localmusic.ResolveCloudMedia(ctx, hit.CloudURL)
-		if err != nil {
-			return nil, err
-		}
-		localmusic.CacheCloudAudioAsync(hit, streamURL, headers)
-		return &spotify.Media{File: streamURL, Headers: headers, Duration: hit.Length()}, nil
-	}
-	if hit.LocalPath != "" {
-		if info, err := os.Stat(hit.LocalPath); err == nil && !info.IsDir() {
-			return &spotify.Media{LocalPath: hit.LocalPath, Duration: hit.Length()}, nil
-		}
-	}
-	return nil, errors.New("local fallback unreadable")
+	return a.resolveExternalFallback(ctx, "网易云", tr, neErr, searchSpotifyForNetEase, resolveSpotifyForNetEase)
 }
 
 func (a *app) neteaseImportDialog(c *ui.Context) {

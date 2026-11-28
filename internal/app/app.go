@@ -87,9 +87,10 @@ type app struct {
 	localFilterCache                    trackFilterCache
 	playlistSync                        playlistSyncState
 	mine, saved                         []spotify.Playlist   // the listener's playlists: made, and saved
-	hybrids                             []spotify.Playlist   // locally stored hybrid playlists (Spotify + local + cloud + NetEase)
+	hybrids                             []spotify.Playlist   // locally stored hybrid playlists (Spotify + local + cloud + NetEase + QQ Music)
 	hybridStore                         hybridPlaylistStore  // persistence for hybrid playlists
 	neteaseLists                        []spotify.Playlist   // dedicated NetEase playlists (signed-in account + manually added)
+	qqLists                             []spotify.Playlist   // dedicated QQ Music playlists (signed-in account + manually added)
 	followed                            []spotify.ArtistCard // the artists the listener follows
 	next                                *route               // the page to open once the frame is built (goTo)
 	signin                              signin               // the web player's window, which signs the listener in
@@ -248,6 +249,8 @@ type app struct {
 	cloudLoginWin        *mygo.Window
 	cloudLoginGen        int
 	netease              neteaseImportState
+	qq                   qqImportState
+	externalPlayback     *externalPlaybackCache
 	cloudBrowseID        string
 	cloudBrowsePath      string
 	cloudBrowseSelected  string
@@ -450,6 +453,7 @@ func Run() error {
 		a.lyricsOffsets = loadLyricsOffsets()
 		a.loadHybridPlaylists()
 		a.loadNetEaseLibrary()
+		a.loadQQLibrary()
 		a.settings.applyAppearance()
 		// Before anything asks Spotify, or a web page loads.
 		a.applyProxy()
@@ -466,6 +470,7 @@ func Run() error {
 		a.pl = player.New(a.post)
 		a.pl.SmartFeed = a.smartShuffleFeed()
 		a.pl.ResolveNetEase = a.resolveNetEasePlayback
+		a.pl.ResolveQQMusic = a.resolveQQPlayback
 		a.applySavedPlaybackModes()
 		a.pl.Leads = a.mvLead
 		a.pl.Cache = newPartCache(a.settings.CacheMB)
@@ -597,6 +602,8 @@ func Run() error {
 		a.closeCloudLoginWindow()
 		a.closeNetEaseLoginWindow()
 		a.cancelNetEaseImport()
+		a.closeQQLoginWindow()
+		a.cancelQQImport()
 		a.stopConnectWait(1500 * time.Millisecond)
 		if a.mineTimer != nil {
 			a.mineTimer.Stop()

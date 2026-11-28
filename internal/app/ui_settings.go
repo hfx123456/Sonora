@@ -162,6 +162,55 @@ func (a *app) settingsPage(c *ui.Context) {
 					})
 				})
 			}
+
+			qqLoggedIn := a.settings.QQUIN != "" && a.settings.qqCookie() != ""
+			if !qqLoggedIn {
+				desc := "子账号 · 扫码登录后自动同步你的 QQ 音乐歌单到侧栏「QQ 音乐歌单」，也可随时加入混合歌单"
+				if a.qq.err != "" {
+					desc = a.qq.err
+				} else if a.qq.logging && a.qq.status != "" {
+					desc = a.qq.status
+				}
+				row("QQ 音乐未登录", desc, func() {
+					label := "登录"
+					if a.qq.logging {
+						label = "等待扫码…"
+					}
+					if ui.PrimaryButton(c.Key("settings-qq-login"), label).Disabled(a.qq.logging).Clicked() {
+						a.openQQLogin()
+					}
+				})
+			} else {
+				name := cmp.Or(a.settings.QQNickname, "QQ音乐用户")
+				sub := fmt.Sprintf("QQ 音乐 · 已同步 %d 个歌单", len(a.qqLists))
+				if a.qq.playlistsLoading {
+					sub = "QQ 音乐 · 正在同步歌单…"
+				} else if a.qq.playlistsErr != "" {
+					sub = a.qq.playlistsErr
+				}
+				ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+					a.profileAvatar(c, &spotify.Profile{
+						Nickname:    name,
+						AvatarURL:   a.settings.QQAvatarURL,
+						AvatarColor: 0x31C27C,
+					}, 36)
+					ui.Column(c).Grow(1).Gap(2).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, name).FontSize(13.5).FontWeight(600).SingleLine()
+							accountBadge("子账号", false)
+						})
+						ui.Text(c, sub).FontSize(12).TextColor(p.muted)
+					})
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if ui.Button(c.Key("settings-qq-refresh"), "刷新歌单").Disabled(a.qq.playlistsLoading).Clicked() {
+							a.loadQQPlaylists()
+						}
+						if ui.Button(c.Key("settings-qq-logout"), "退出登录").Clicked() {
+							a.signOutQQ()
+						}
+					})
+				})
+			}
 		})
 
 		// Only on macOS, the one with a notch player.

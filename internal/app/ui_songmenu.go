@@ -56,13 +56,17 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 		if m.Item("复制歌名和歌手").Chosen() {
 			copyText(tr.Name + " - " + tr.ArtistNames())
 		}
-		if tr.NetEase() {
+		if tr.NetEase() || tr.QQMusic() {
 			if !spotify.IsHybridPlaylistID(pid) && tr.UID != "" && a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
 				a.removeFrom(pid, tr)
 			}
 			a.hybridPlaylistItems(m, tr, pid, true)
 			m.Separator()
-			if m.Item("复制网易云链接").Chosen() {
+			copyLabel := "复制网易云链接"
+			if tr.QQMusic() {
+				copyLabel = "复制 QQ 音乐链接"
+			}
+			if m.Item(copyLabel).Chosen() {
 				copyText(tr.URL())
 			}
 			return

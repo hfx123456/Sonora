@@ -125,6 +125,13 @@ type settings struct {
 	NetEasePlainCookie    string                           `json:"neteasePlainCookie,omitempty"`
 	NetEasePlaylists      []spotify.NetEasePlaylistSummary `json:"neteasePlaylists,omitempty"`
 	HiddenNetEaseIDs      []int64                          `json:"hiddenNeteaseIds,omitempty"`
+	QQUIN                 string                           `json:"qqUin,omitempty"`
+	QQNickname            string                           `json:"qqNickname,omitempty"`
+	QQAvatarURL           string                           `json:"qqAvatarUrl,omitempty"`
+	QQSealedCookie        string                           `json:"qqSealedCookie,omitempty"`
+	QQPlainCookie         string                           `json:"qqPlainCookie,omitempty"`
+	QQPlaylists           []spotify.QQPlaylistSummary      `json:"qqPlaylists,omitempty"`
+	HiddenQQIDs           []string                         `json:"hiddenQqIds,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`
@@ -284,6 +291,25 @@ func (s *settings) clearNetEaseAccount() {
 	s.HiddenNetEaseIDs = nil
 }
 
+func (s *settings) qqCookie() string {
+	return unsealCloudSecret(s.QQSealedCookie, s.QQPlainCookie)
+}
+
+func (s *settings) setQQAccount(uin, nickname, cookie string) {
+	s.QQUIN = uin
+	s.QQNickname = nickname
+	s.QQSealedCookie, s.QQPlainCookie = sealCloudPassword(cookie)
+}
+
+func (s *settings) clearQQAccount() {
+	s.QQUIN = ""
+	s.QQNickname = ""
+	s.QQAvatarURL = ""
+	s.QQSealedCookie = ""
+	s.QQPlainCookie = ""
+	s.HiddenQQIDs = nil
+}
+
 // migratePlainCloudSecrets re-seals any legacy plaintext cloud credentials
 // once OS keystore encryption is available.
 func (s *settings) migratePlainCloudSecrets() bool {
@@ -291,6 +317,12 @@ func (s *settings) migratePlainCloudSecrets() bool {
 	if s.NetEasePlainCookie != "" {
 		if sealed, plain := sealCloudPassword(s.NetEasePlainCookie); sealed != "" && plain == "" {
 			s.NetEaseSealedCookie, s.NetEasePlainCookie = sealed, ""
+			migrated = true
+		}
+	}
+	if s.QQPlainCookie != "" {
+		if sealed, plain := sealCloudPassword(s.QQPlainCookie); sealed != "" && plain == "" {
+			s.QQSealedCookie, s.QQPlainCookie = sealed, ""
 			migrated = true
 		}
 	}

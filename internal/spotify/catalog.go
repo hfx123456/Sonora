@@ -89,15 +89,17 @@ func (t *Track) DedupKey() string {
 }
 
 // SourcePriority ranks track sources for cross-source deduplication:
-// Spotify (3) > local/cloud (2) > NetEase (1).
+// Spotify (4) > local/cloud (3) > NetEase (2) > QQ Music (1).
 func (t *Track) SourcePriority() int {
 	switch {
 	case !t.Local():
-		return 3
-	case !t.NetEase():
+		return 4
+	case t.QQMusic():
+		return 1
+	case t.NetEase():
 		return 2
 	default:
-		return 1
+		return 3
 	}
 }
 
@@ -118,6 +120,9 @@ func (t *Track) URI() string {
 func (t *Track) URL() string {
 	if id := t.NetEaseID(); id > 0 {
 		return "https://music.163.com/#/song?id=" + strconv.FormatInt(id, 10)
+	}
+	if mid := t.QQMusicMID(); mid != "" {
+		return "https://y.qq.com/n/ryqq/songDetail/" + mid
 	}
 	if t.CloudURL != "" {
 		return t.CloudURL
@@ -213,6 +218,32 @@ func ParseNetEasePlaylistURI(id string) int64 {
 // NetEase reports whether p is a NetEase Cloud Music playlist.
 func (p *Playlist) NetEase() bool {
 	return p != nil && IsNetEasePlaylistID(p.ID)
+}
+
+// QQPlaylistPrefix identifies playlists backed directly by QQ Music.
+const QQPlaylistPrefix = "qq:playlist:"
+
+// QQPlaylistID builds the Sonora playlist URI for a QQ Music playlist ID.
+func QQPlaylistID(id string) string {
+	return QQPlaylistPrefix + strings.TrimSpace(id)
+}
+
+// IsQQPlaylistID reports whether id names a QQ Music playlist.
+func IsQQPlaylistID(id string) bool {
+	return strings.HasPrefix(id, QQPlaylistPrefix)
+}
+
+// ParseQQPlaylistURI extracts the QQ Music playlist ID from a Sonora URI.
+func ParseQQPlaylistURI(id string) string {
+	if !IsQQPlaylistID(id) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(id, QQPlaylistPrefix))
+}
+
+// QQMusic reports whether p is a QQ Music playlist.
+func (p *Playlist) QQMusic() bool {
+	return p != nil && IsQQPlaylistID(p.ID)
 }
 
 // Sized asks the image CDN for a picture at least n pixels across, where
