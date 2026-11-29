@@ -193,6 +193,7 @@ func (a *app) resolveExternalFallback(
 			}
 		}
 		if !throttled && !searchFailed && ctx.Err() == nil {
+			log.Printf("%s: %q (%s) Spotify fallback found no match", sourceName, tr.Name, tr.ID)
 			cache.mu.Lock()
 			if cache.spotifyMissedUntil == nil {
 				cache.spotifyMissedUntil = map[string]time.Time{}

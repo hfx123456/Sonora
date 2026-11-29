@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"vinyl/internal/lyrics"
 )
@@ -50,7 +51,8 @@ func MatchExternalCandidate(want ExternalTrackQuery, candidates []Track, require
 		}
 		artistOK := lyrics.ArtistsMatch(want.Artists, gotArtists)
 		crossArtist := !artistOK && len(want.Artists) > 0 && len(gotArtists) > 0 &&
-			lyrics.CrossScript(strings.Join(want.Artists, " "), strings.Join(gotArtists, " "))
+			(lyrics.CrossScript(strings.Join(want.Artists, " "), strings.Join(gotArtists, " ")) ||
+				localizedCJKArtistsMatch(want.Artists, gotArtists))
 
 		var diff int64
 		if want.Duration > 0 && cand.Duration > 0 {
@@ -73,6 +75,8 @@ func MatchExternalCandidate(want ExternalTrackQuery, candidates []Track, require
 		case titleExact && (artistOK || len(want.Artists) == 0 || len(gotArtists) == 0) && diff <= 6000:
 			tier = 0
 		case (titleBilingual || titleAlias) && artistOK && diff <= 8000:
+			tier = 1
+		case titleExact && albumOK && diff <= 6000:
 			tier = 1
 		case titleExact && crossArtist && (albumOK || diff <= 4000):
 			tier = 1
@@ -151,4 +155,46 @@ func ExternalSearchQueries(t ExternalTrackQuery) []string {
 		queries = queries[:2]
 	}
 	return queries
+}
+
+// localizedCJKArtistsMatch reports whether a Japanese Kanji+Kana artist name
+// (e.g. "川嶋あい", "宇多田ヒカル") matches its Chinese/Kanji localized name on
+// Spotify (e.g. "川嶋愛", "宇多田光") by sharing simplified Han characters while
+// differing in Kana presence.
+func localizedCJKArtistsMatch(want, got []string) bool {
+	hasKana := func(s string) bool {
+		for _, r := range s {
+			if unicode.In(r, unicode.Hiragana, unicode.Katakana) {
+				return true
+			}
+		}
+		return false
+	}
+	hanRunes := func(s string) map[rune]bool {
+		m := map[rune]bool{}
+		for _, r := range lyrics.FoldRaw(s) {
+			if unicode.Is(unicode.Han, r) {
+				m[r] = true
+			}
+		}
+		return m
+	}
+	for _, w := range want {
+		wk := hasKana(w)
+		wh := hanRunes(w)
+		if len(wh) == 0 {
+			continue
+		}
+		for _, g := range got {
+			if wk == hasKana(g) {
+				continue
+			}
+			for r := range hanRunes(g) {
+				if wh[r] {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

@@ -155,3 +155,56 @@ func TestClientRedirectStripsCredentials(t *testing.T) {
 		t.Fatalf("cross-site redirect kept secrets: %v", crossSite.Header)
 	}
 }
+
+// MatchExternalCandidate must match Japanese Kanji+Kana artists against their localized Kanji names on Spotify (e.g. 川嶋あい vs 川嶋愛) without false-matching unrelated artists.
+func TestMatchExternalCandidateLocalizedCJKArtist(t *testing.T) {
+	cands := []Track{
+		{
+			ID:       "0a8J4Ep9K0U8SNDNmYLl6k",
+			Name:     "それが大事",
+			Artists:  []Artist{{Name: "Daijiman Brothers Band"}},
+			Album:    Album{Name: "ゴールデン★ベスト 大事MANブラザーズバンド"},
+			Duration: 322786,
+		},
+		{
+			ID:       "3MxvLzd8R6GvwpD1Wyw34p",
+			Name:     "それが大事",
+			Artists:  []Artist{{Name: "川嶋愛"}},
+			Album:    Album{Name: "My Favorite Songs ～WING～"},
+			Duration: 288813,
+		},
+	}
+
+	// Previously failed because CrossScript returned false when both names contained Han characters.
+	wantWithAlbum := ExternalTrackQuery{
+		Name:     "それが大事",
+		Artists:  []string{"川嶋あい"},
+		Album:    "My Favorite Songs ~WING~",
+		Duration: 289000,
+	}
+	hit, ok := MatchExternalCandidate(wantWithAlbum, cands, true)
+	if !ok || hit.ID != "3MxvLzd8R6GvwpD1Wyw34p" {
+		t.Fatalf("with album: got (%v, %q), want 3MxvLzd8R6GvwpD1Wyw34p", ok, hit.ID)
+	}
+
+	// Should also match without album when Kanji+Kana vs Kanji share Han characters and duration matches.
+	wantNoAlbum := ExternalTrackQuery{
+		Name:     "それが大事",
+		Artists:  []string{"川嶋あい"},
+		Duration: 289000,
+	}
+	hit, ok = MatchExternalCandidate(wantNoAlbum, cands, true)
+	if !ok || hit.ID != "3MxvLzd8R6GvwpD1Wyw34p" {
+		t.Fatalf("without album: got (%v, %q), want 3MxvLzd8R6GvwpD1Wyw34p", ok, hit.ID)
+	}
+
+	// Unrelated Kanji+Kana artist sharing no Han characters must not match without album.
+	unrelated := ExternalTrackQuery{
+		Name:     "それが大事",
+		Artists:  []string{"宇多田ヒカル"},
+		Duration: 289000,
+	}
+	if hit, ok := MatchExternalCandidate(unrelated, cands, true); ok {
+		t.Fatalf("unrelated artist should not match, got %+v", hit)
+	}
+}
