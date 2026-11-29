@@ -208,3 +208,57 @@ func TestMatchExternalCandidateLocalizedCJKArtist(t *testing.T) {
 		t.Fatalf("unrelated artist should not match, got %+v", hit)
 	}
 }
+
+// MatchExternalCandidate and ExternalSearchQueries must handle Japanese Shinjitai, reverse bilingual parens, Full Ver., and dual cross-script tracks with matching albums.
+func TestMatchExternalCandidateBroadCatalogCases(t *testing.T) {
+	// 1. Japanese Shinjitai vs Simplified Chinese (千本桜 / 黒うさP vs 千本樱 / 黑うさP).
+	hit, ok := MatchExternalCandidate(
+		ExternalTrackQuery{Name: "千本樱", Artists: []string{"黑うさP"}, Duration: 244000},
+		[]Track{{ID: "sp-senbon", Name: "千本桜", Artists: []Artist{{Name: "黒うさP"}}, Duration: 244500}},
+		true,
+	)
+	if !ok || hit.ID != "sp-senbon" {
+		t.Fatalf("Shinjitai match failed: (%v, %q)", ok, hit.ID)
+	}
+
+	// 2. Reverse bilingual paren: want has "(Haru Haru)", Spotify only has "Haru Haru".
+	wantBilingual := ExternalTrackQuery{Name: "一天一天 (Haru Haru)", Artists: []string{"BIGBANG"}, Duration: 257000}
+	qs := ExternalSearchQueries(wantBilingual)
+	foundAliasQuery := false
+	for _, q := range qs {
+		if q == "Haru Haru BIGBANG" {
+			foundAliasQuery = true
+		}
+	}
+	if !foundAliasQuery {
+		t.Fatalf("ExternalSearchQueries did not extract bilingual paren alias: %v", qs)
+	}
+	hit, ok = MatchExternalCandidate(
+		wantBilingual,
+		[]Track{{ID: "sp-haru", Name: "Haru Haru", Artists: []Artist{{Name: "BIGBANG"}}, Duration: 257200}},
+		true,
+	)
+	if !ok || hit.ID != "sp-haru" {
+		t.Fatalf("reverse bilingual paren match failed: (%v, %q)", ok, hit.ID)
+	}
+
+	// 3. "Full Ver." on Spotify should not be rejected as a mismatched version tag.
+	hit, ok = MatchExternalCandidate(
+		ExternalTrackQuery{Name: "紅蓮華", Artists: []string{"LiSA"}, Duration: 237000},
+		[]Track{{ID: "sp-gurenge", Name: "紅蓮華 - Full Ver.", Artists: []Artist{{Name: "LiSA"}}, Duration: 237400}},
+		true,
+	)
+	if !ok || hit.ID != "sp-gurenge" {
+		t.Fatalf("Full Ver. match failed: (%v, %q)", ok, hit.ID)
+	}
+
+	// 4. Both title and artist cross-script with matching album and duration.
+	hit, ok = MatchExternalCandidate(
+		ExternalTrackQuery{Name: "晴天", Artists: []string{"周杰伦"}, Album: "叶惠美", Duration: 269000},
+		[]Track{{ID: "sp-qingtian", Name: "Sunny Day", Artists: []Artist{{Name: "Jay Chou"}}, Album: Album{Name: "葉惠美"}, Duration: 269500}},
+		true,
+	)
+	if !ok || hit.ID != "sp-qingtian" {
+		t.Fatalf("dual cross-script + album match failed: (%v, %q)", ok, hit.ID)
+	}
+}

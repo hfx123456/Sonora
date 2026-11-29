@@ -227,7 +227,7 @@ var asciiVersionTags = map[string]bool{
 }
 
 var versionAllowedBeforeVer = map[string]bool{
-	"album": true, "original": true, "explicit": true, "single": true, "clean": true, "studio": true,
+	"album": true, "original": true, "explicit": true, "single": true, "clean": true, "studio": true, "full": true,
 }
 
 var cjkVersionTags = []string{

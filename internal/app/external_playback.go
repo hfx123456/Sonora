@@ -165,7 +165,7 @@ func (a *app) resolveExternalFallback(
 			if ctx.Err() != nil {
 				break
 			}
-			results, err := searchSpotify(q, 8)
+			results, err := searchSpotify(q, 12)
 			if err != nil {
 				if recordThrottle(err) {
 					throttled = true

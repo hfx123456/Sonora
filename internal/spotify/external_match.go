@@ -64,7 +64,10 @@ func MatchExternalCandidate(want ExternalTrackQuery, candidates []Track, require
 
 		titleExact := sameTitle(cand.Name, want.Name)
 		titleBilingual := func() bool {
-			ok, _ := lyrics.BilingualParenMatch(want.Name, cand.Name)
+			if ok, _ := lyrics.BilingualParenMatch(want.Name, cand.Name); ok {
+				return true
+			}
+			ok, _ := lyrics.BilingualParenMatch(cand.Name, want.Name)
 			return ok
 		}()
 		titleAlias := neteaseAliasMatches(cand.Name, want.Aliases, want.Trans)
@@ -76,7 +79,7 @@ func MatchExternalCandidate(want ExternalTrackQuery, candidates []Track, require
 			tier = 0
 		case (titleBilingual || titleAlias) && artistOK && diff <= 8000:
 			tier = 1
-		case titleExact && albumOK && diff <= 6000:
+		case titleExact && albumOK && diff <= 12000:
 			tier = 1
 		case titleExact && crossArtist && (albumOK || diff <= 4000):
 			tier = 1
@@ -85,6 +88,8 @@ func MatchExternalCandidate(want ExternalTrackQuery, candidates []Track, require
 		case (titleBilingual || titleAlias) && (artistOK || crossArtist) && diff <= 15000:
 			tier = 2
 		case lyrics.CrossScript(want.Name, cand.Name) && artistOK && (albumOK || (want.Duration > 0 && cand.Duration > 0 && diff <= 4000)):
+			tier = 3
+		case lyrics.CrossScript(want.Name, cand.Name) && crossArtist && albumOK && (want.Duration == 0 || cand.Duration == 0 || diff <= 6000):
 			tier = 3
 		}
 		if tier >= 0 {
@@ -146,15 +151,54 @@ func ExternalSearchQueries(t ExternalTrackQuery) []string {
 	if len(queries) == 0 {
 		queries = add(queries, t.Name, firstArtist)
 	}
+	// If the title pairs a localized name with a cross-script alias in parens
+	// (e.g. "一天一天 (Haru Haru)"), also query the inner alias so Spotify finds it.
+	if alias := crossScriptParenAlias(t.Name, cleaned); alias != "" {
+		queries = add(queries, lyrics.StripLatinDiacritics(alias), lyrics.StripLatinDiacritics(firstArtist))
+	}
 	// Title-only fallback helps when an external catalog lists a localized artist
-	// name while Spotify lists the romanized artist name.
-	if firstArtist != "" && cleaned != "" && len(queries) < 2 {
+	// name while Spotify lists the romanized or translated artist name.
+	if firstArtist != "" && cleaned != "" && len(queries) < 3 {
 		queries = addRaw(queries, lyrics.StripLatinDiacritics(cleaned))
 	}
-	if len(queries) > 2 {
-		queries = queries[:2]
+	if len(queries) > 3 {
+		queries = queries[:3]
 	}
 	return queries
+}
+
+func crossScriptParenAlias(title, outer string) string {
+	if outer == "" {
+		return ""
+	}
+	var cur strings.Builder
+	depth := 0
+	for _, r := range title {
+		switch {
+		case strings.ContainsRune("([（【", r):
+			if depth == 0 {
+				cur.Reset()
+			} else {
+				cur.WriteRune(r)
+			}
+			depth++
+		case strings.ContainsRune(")]）】", r):
+			if depth > 0 {
+				depth--
+				if depth == 0 {
+					if p := strings.TrimSpace(cur.String()); p != "" && lyrics.CrossScript(outer, p) && !lyrics.HasExtraVersionTag(outer, "", p) {
+						return p
+					}
+					cur.Reset()
+				} else {
+					cur.WriteRune(r)
+				}
+			}
+		case depth > 0:
+			cur.WriteRune(r)
+		}
+	}
+	return ""
 }
 
 // localizedCJKArtistsMatch reports whether a Japanese Kanji+Kana artist name
