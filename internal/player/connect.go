@@ -54,6 +54,7 @@ func (p *Player) ConnectOptions(options spotify.ConnectOptions) {
 				p.shuffleOrder(cur)
 				p.at = 0
 			} else {
+				p.order = make([]int, len(p.queue))
 				for i := range p.order {
 					p.order[i] = i
 				}

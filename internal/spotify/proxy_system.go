@@ -181,16 +181,16 @@ func matchProxyOverrideWithScheme(override, reqScheme, hostPort string) bool {
 			}
 			p = p[idx+3:]
 		}
-		if slash := strings.IndexByte(p, '/'); slash >= 0 {
-			p = p[:slash]
-		}
-		if p == "" {
-			continue
-		}
 		if _, netw, cidrErr := net.ParseCIDR(p); cidrErr == nil {
 			if ip != nil && netw.Contains(ip) {
 				return true
 			}
+			continue
+		}
+		if slash := strings.IndexByte(p, '/'); slash >= 0 {
+			p = p[:slash]
+		}
+		if p == "" {
 			continue
 		}
 		pHost, pPort, perr := net.SplitHostPort(p)

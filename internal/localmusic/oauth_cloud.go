@@ -719,6 +719,23 @@ func walkOneDriveDelta(ctx context.Context, src CloudSource, folder, authHeader 
 		return nil, false, false
 	}
 
+	// Per Microsoft Graph /delta contract, the same item ID may appear multiple
+	// times across pages; the last occurrence is the authoritative final state.
+	lastIdx := make(map[string]int, len(all))
+	for i, it := range all {
+		if it.ID != "" {
+			lastIdx[it.ID] = i
+		}
+	}
+	latest := all[:0]
+	for i, it := range all {
+		if it.ID != "" && lastIdx[it.ID] != i {
+			continue
+		}
+		latest = append(latest, it)
+	}
+	all = latest
+
 	lrcByParentStem := map[string]string{}
 	lrcByStem := map[string]string{}
 	for _, it := range all {
@@ -927,7 +944,7 @@ func walkOneDrive(ctx context.Context, src CloudSource, seenFiles map[string]boo
 	wg.Wait()
 	if ctx.Err() != nil {
 		warnings = append(warnings, fmt.Sprintf("OneDrive「%s」扫描超时或已取消", cmp.Or(src.Name, "OneDrive")))
-	} else if len(queue) > 0 {
+	} else if len(queue) > 0 || len(files) >= maxCloudFiles {
 		warnings = append(warnings, fmt.Sprintf("OneDrive「%s」目录或曲目数量已达上限，部分文件未扫描", cmp.Or(src.Name, "OneDrive")))
 	}
 	return files, warnings
@@ -1013,7 +1030,7 @@ func uploadOneDriveFile(ctx context.Context, sourceID, localPath, folder, authHe
 	if folder != "" {
 		remotePath = escapeOneDrivePath(folder) + "/" + remotePath
 	}
-	uploadClient := &http.Client{Timeout: 10 * time.Minute, CheckRedirect: cloudHTTPClient.CheckRedirect}
+	uploadClient := &http.Client{Timeout: 10 * time.Minute, Transport: cloudHTTPClient.Transport, CheckRedirect: cloudHTTPClient.CheckRedirect}
 
 	// Simple PUT for files <= 4 MB.
 	if info.Size() <= 4<<20 {
@@ -1381,7 +1398,7 @@ func uploadGoogleDriveFile(ctx context.Context, sourceID, localPath, folderID, a
 		return "", fmt.Errorf("Google Drive 初始化上传失败（HTTP %s）", initStatusText)
 	}
 
-	uploadClient := &http.Client{Timeout: 10 * time.Minute, CheckRedirect: cloudHTTPClient.CheckRedirect}
+	uploadClient := &http.Client{Timeout: 10 * time.Minute, Transport: cloudHTTPClient.Transport, CheckRedirect: cloudHTTPClient.CheckRedirect}
 	putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, uploadLoc, f)
 	if err != nil {
 		return "", err

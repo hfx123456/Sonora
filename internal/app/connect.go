@@ -170,7 +170,7 @@ func (a *app) stopConnectWait(wait time.Duration) {
 	if state.tracker != nil && state.tracker.isActive() && !a.pl.IsRemote() {
 		posMs := int64(-1)
 		durMs := int64(0)
-		if cur := a.pl.Current(); cur != nil && cur.URI() == state.tracker.currentURI() {
+		if cur := a.pl.Current(); cur != nil && state.tracker.matchesURI(cur.URI()) {
 			posMs = a.pl.Position().Milliseconds()
 			durMs = a.pl.Duration().Milliseconds()
 			if durMs > 0 {

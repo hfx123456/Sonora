@@ -256,9 +256,13 @@ func (a *app) renewIdentity() (spotify.Identity, error) {
 	// turning them down, it falls through to the web view.
 	kept := loadAccountCookies()
 	if kept != "" {
-		id, err := spotify.AccountIdentity(kept)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancelID := a.setRenewCancel(cancel)
+		id, err := spotify.AccountIdentityWithContext(ctx, kept)
+		a.clearRenewCancel(cancelID)
+		cancel()
 		switch {
-		case err == nil && (accountEpoch() != epoch || !a.hasAccountSession()):
+		case accountEpoch() != epoch || !a.hasAccountSession():
 			return spotify.Identity{}, spotify.ErrSignedOut
 		case err == nil:
 			log.Printf("renew: as the listener, without the web view")

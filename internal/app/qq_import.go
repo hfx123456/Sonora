@@ -131,8 +131,13 @@ func (a *app) cancelQQImport() {
 	}
 }
 
+var qqCookieURLs = []string{"https://y.qq.com/", "https://u.y.qq.com/", "https://c.y.qq.com/"}
+
 func (a *app) signOutQQ() {
 	a.closeQQLoginWindow()
+	if a.win != nil {
+		clearWebViewCookies(qqCookieURLs)
+	}
 	a.settings.clearQQAccount()
 	a.settings.save()
 	a.syncQQCookieCache("")
@@ -430,6 +435,8 @@ func (a *app) openQQLogin() {
 	a.qq.err = ""
 	a.qq.status = "请在弹出的窗口中扫码登录 QQ 音乐，登录成功后将自动读取歌单…"
 
+	clearWebViewCookies(qqCookieURLs)
+
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:  "扫码登录 QQ 音乐",
 		URL:    "https://y.qq.com/",
@@ -453,7 +460,7 @@ func (a *app) openQQLogin() {
 	w.Show()
 	w.Focus()
 
-	cookieURLs := []string{"https://y.qq.com/", "https://u.y.qq.com/", "https://c.y.qq.com/"}
+	cookieURLs := qqCookieURLs
 	go func() {
 		lastChecked := ""
 		var retryAt time.Time
@@ -793,7 +800,7 @@ func (a *app) qqImportDialog(c *ui.Context) {
 
 		ui.Box(c).Height(1).Background(p.hairline)
 
-		loggedIn := a.settings.QQUIN != "" && a.settings.qqCookie() != ""
+		loggedIn := a.settings.QQUIN != "" && a.qqPlaybackCookie() != ""
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				title := "我的 QQ 音乐歌单"

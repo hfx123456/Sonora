@@ -164,7 +164,7 @@ func walkBaidu(ctx context.Context, src CloudSource, seenFiles map[string]bool) 
 	}
 	if ctx.Err() != nil {
 		warnings = append(warnings, fmt.Sprintf("百度网盘「%s」扫描超时或已取消", cmp.Or(src.Name, "百度网盘")))
-	} else if len(queue) > 0 {
+	} else if len(queue) > 0 || len(files) >= maxCloudFiles {
 		warnings = append(warnings, fmt.Sprintf("百度网盘「%s」目录或曲目数量已达上限，部分文件未扫描", cmp.Or(src.Name, "百度网盘")))
 	}
 	return files, warnings
@@ -356,7 +356,7 @@ func uploadBaiduFile(ctx context.Context, localPath, remotePath, token string) (
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return 0, err
 	}
-	uploadClient := &http.Client{Timeout: 10 * time.Minute}
+	uploadClient := &http.Client{Timeout: 10 * time.Minute, Transport: cloudHTTPClient.Transport, CheckRedirect: cloudHTTPClient.CheckRedirect}
 	for partSeq := 0; partSeq < len(blockMD5s); partSeq++ {
 		n, readErr := io.ReadFull(f, buf)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
@@ -565,7 +565,7 @@ func walkQuark(ctx context.Context, src CloudSource, seenFiles map[string]bool) 
 	}
 	if ctx.Err() != nil {
 		warnings = append(warnings, fmt.Sprintf("夸克网盘「%s」扫描超时或已取消", cmp.Or(src.Name, "夸克网盘")))
-	} else if len(queue) > 0 {
+	} else if len(queue) > 0 || len(files) >= maxCloudFiles {
 		warnings = append(warnings, fmt.Sprintf("夸克网盘「%s」目录或曲目数量已达上限，部分文件未扫描", cmp.Or(src.Name, "夸克网盘")))
 	}
 	return files, warnings
@@ -875,7 +875,7 @@ func walk115(ctx context.Context, src CloudSource, seenFiles map[string]bool) ([
 	}
 	if ctx.Err() != nil {
 		warnings = append(warnings, fmt.Sprintf("115网盘「%s」扫描超时或已取消", cmp.Or(src.Name, "115网盘")))
-	} else if len(queue) > 0 {
+	} else if len(queue) > 0 || len(files) >= maxCloudFiles {
 		warnings = append(warnings, fmt.Sprintf("115网盘「%s」目录或曲目数量已达上限，部分文件未扫描", cmp.Or(src.Name, "115网盘")))
 	}
 	return files, warnings

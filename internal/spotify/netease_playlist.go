@@ -142,6 +142,9 @@ func neteaseDo(ctx context.Context, method, path, cookie string, form url.Values
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return &Throttled{Wait: RetryAfter(res.Header)}
+	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("netease: HTTP %d", res.StatusCode)
 	}

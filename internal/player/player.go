@@ -746,15 +746,17 @@ func (p *Player) PlayNext(tr spotify.Track) {
 	if (p.track == nil || p.track.ID != tr.ID) && p.control("queue", tr) {
 		return
 	}
-	if i := slices.IndexFunc(p.queue, func(t spotify.Track) bool { return t.ID == tr.ID }); i >= 0 {
-		k := slices.Index(p.order, i)
+	if k := slices.IndexFunc(p.order, func(idx int) bool { return p.queue[idx].ID == tr.ID }); k >= 0 {
 		if k == p.at {
 			return
 		}
+		i := p.order[k]
 		p.order = slices.Delete(p.order, k, k+1)
 		if k < p.at {
 			p.at--
 		}
+		p.order = slices.Insert(p.order, p.at+1, i)
+	} else if i := slices.IndexFunc(p.queue, func(t spotify.Track) bool { return t.ID == tr.ID }); i >= 0 {
 		p.order = slices.Insert(p.order, p.at+1, i)
 	} else {
 		p.order = slices.Insert(p.order, p.at+1, len(p.queue))
@@ -912,6 +914,7 @@ func (p *Player) SetShuffleMode(mode ShuffleMode) {
 			p.shuffleOrder(cur)
 			p.at = 0
 		} else {
+			p.order = make([]int, len(p.queue))
 			for i := range p.order {
 				p.order[i] = i
 			}
@@ -2130,7 +2133,7 @@ func (p *Player) Session() (Session, bool) {
 // web view's Widevine module, which takes 60 MB.
 func (p *Player) Restore(s Session) {
 	n := len(s.Queue)
-	if n == 0 || len(s.Order) != n || s.At < 0 || s.At >= n {
+	if n == 0 || len(s.Order) == 0 || len(s.Order) > n || s.At < 0 || s.At >= len(s.Order) {
 		return
 	}
 	seen := make([]bool, n)

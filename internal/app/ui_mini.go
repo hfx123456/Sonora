@@ -388,7 +388,7 @@ func (a *app) setMiniPlayerEnabled(on bool) {
 	a.syncMiniPlayer()
 	a.redraw()
 	if !on {
-		go a.settings.save()
+		a.settings.save()
 	}
 }
 

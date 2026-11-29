@@ -26,6 +26,15 @@ func TestSystemProxyBypassRules(t *testing.T) {
 	if matchProxyOverrideURL("https://*.corp.com", uHTTP) {
 		t.Fatal("https-only ProxyOverride rule wrongly matched http URL")
 	}
+	// CIDR rules were previously broken because '/' was stripped before net.ParseCIDR.
+	uLAN, _ := url.Parse("http://192.168.1.50:5244/dav/")
+	if !matchProxyOverrideURL("192.168.0.0/16;10.0.0.0/8", uLAN) {
+		t.Fatal("IPv4 CIDR ProxyOverride rule failed to bypass LAN address")
+	}
+	uULA, _ := url.Parse("http://[fd12:3456::1]/")
+	if !matchProxyOverrideURL("fc00::/7", uULA) {
+		t.Fatal("IPv6 CIDR ProxyOverride rule failed to bypass ULA address")
+	}
 
 	t.Setenv("NO_PROXY", "localhost, *")
 	if !envNoProxyBypass(uScheme) {

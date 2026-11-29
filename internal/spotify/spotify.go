@@ -264,6 +264,7 @@ func SignOut() {
 	idMu.Lock()
 	idEpoch++
 	current, held = Identity{}, ""
+	renewing = nil
 	idMu.Unlock()
 	guestMu.Lock()
 	guestEpoch++

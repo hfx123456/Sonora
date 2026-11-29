@@ -130,3 +130,80 @@ func TestShuffleSkipsDuplicateSongsAcrossSources(t *testing.T) {
 		t.Fatalf("unshuffled queue should restore all tracks, got %v", got)
 	}
 }
+
+// PlayNext must not panic when shuffle deduplicated a track's queue index out of p.order.
+func TestPlayNextAfterShuffleDedup(t *testing.T) {
+	p := New(func(fn func()) { fn() })
+	dup := spotify.Track{ID: "netease:100", Name: "说好不哭", Artists: []spotify.Artist{{Name: "周杰伦"}}}
+	p.Cue([]spotify.Track{
+		{ID: "sp-start", Name: "开场曲", Artists: []spotify.Artist{{Name: "歌手A"}}},
+		dup,
+		{ID: "sp-cry", Name: "說好不哭", Artists: []spotify.Artist{{Name: "周杰倫"}}},
+	})
+	p.at, p.track = 0, &p.queue[0]
+	p.ToggleShuffle()
+	// netease:100 was deduplicated out of p.order in favor of sp-cry; PlayNext previously panicked with slices.Delete(p.order, -1, 0).
+	p.PlayNext(dup)
+	if got := played(p); len(got) < 2 || got[1] != dup.ID {
+		t.Fatalf("PlayNext did not place deduplicated track next: %v", got)
+	}
+}
+
+// Turning shuffle off via SetShuffleMode or ConnectOptions after dedup must restore the full queue without leaving p.at out of bounds.
+func TestDisableShuffleAfterDedupRestoresFullQueue(t *testing.T) {
+	for _, viaConnect := range []bool{false, true} {
+		p := New(func(fn func()) { fn() })
+		p.Cue([]spotify.Track{
+			{ID: "netease:1", Name: "Song A", Artists: []spotify.Artist{{Name: "Art"}}},
+			{ID: "netease:2", Name: "Song B", Artists: []spotify.Artist{{Name: "Art"}}},
+			{ID: "sp-1", Name: "Song A", Artists: []spotify.Artist{{Name: "Art"}}},
+			{ID: "sp-2", Name: "Song B", Artists: []spotify.Artist{{Name: "Art"}}},
+			{ID: "sp-3", Name: "Song C", Artists: []spotify.Artist{{Name: "Art"}}},
+		})
+		p.at, p.track = 4, &p.queue[4]
+		p.ToggleShuffle()
+		// p.order is now deduplicated to length 3, with cur = 4 at index 0.
+		if len(p.order) != 3 {
+			t.Fatalf("expected deduplicated order len 3, got %d", len(p.order))
+		}
+		if viaConnect {
+			off := false
+			p.ConnectOptions(spotify.ConnectOptions{Shuffle: &off})
+		} else {
+			p.SetShuffleMode(ShuffleOff)
+		}
+		if len(p.order) != 5 {
+			t.Fatalf("viaConnect=%v: unshuffled order truncated to %d, want 5", viaConnect, len(p.order))
+		}
+		if p.at != 4 || p.order[p.at] != 4 {
+			t.Fatalf("viaConnect=%v: p.at=%d out of sync with current track index 4", viaConnect, p.at)
+		}
+	}
+}
+
+// Restore must accept a saved shuffled session whose deduplicated Order is shorter than Queue.
+func TestRestoreDeduplicatedShuffledSession(t *testing.T) {
+	p := New(func(fn func()) { fn() })
+	p.Cue([]spotify.Track{
+		{ID: "sp-start", Name: "开场曲", Artists: []spotify.Artist{{Name: "歌手A"}}},
+		{ID: "netease:100", Name: "说好不哭", Artists: []spotify.Artist{{Name: "周杰伦"}}},
+		{ID: "sp-cry", Name: "說好不哭", Artists: []spotify.Artist{{Name: "周杰倫"}}},
+	})
+	p.at, p.track = 0, &p.queue[0]
+	p.ToggleShuffle()
+	sess, ok := p.Session()
+	if !ok {
+		t.Fatal("Session() returned false")
+	}
+	p2 := New(func(fn func()) { fn() })
+	p2.Restore(sess)
+	if cur := p2.Current(); cur == nil || cur.ID != "sp-start" {
+		t.Fatalf("Restore discarded deduplicated shuffled session, got %+v", cur)
+	}
+	if len(p2.order) != len(sess.Order) {
+		t.Fatalf("restored order len=%d, want %d", len(p2.order), len(sess.Order))
+	}
+	if len(p2.Queue()) != 3 {
+		t.Fatalf("restored queue len=%d, want 3", len(p2.Queue()))
+	}
+}

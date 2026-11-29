@@ -113,6 +113,13 @@ func (a *app) resolveExternalFallback(
 		}
 	}
 
+	// If the primary provider is rate-limiting us (HTTP 429), avoid cascading
+	// into Spotify search bursts; let the player apply its throttle backoff.
+	var primaryThr *spotify.Throttled
+	if errors.As(primaryErr, &primaryThr) {
+		return nil, primaryErr
+	}
+
 	// 2. Fallback to Spotify playback (using cached URI when available).
 	cache := a.externalCache()
 	now := time.Now()
@@ -153,6 +160,7 @@ func (a *app) resolveExternalFallback(
 
 	if !now.Before(cooldownUntil) && !now.Before(missedUntil) {
 		throttled := false
+		searchFailed := false
 		for _, q := range spotify.ExternalSearchQueries(want) {
 			if ctx.Err() != nil {
 				break
@@ -163,6 +171,7 @@ func (a *app) resolveExternalFallback(
 					throttled = true
 					return nil, err
 				}
+				searchFailed = true
 				continue
 			}
 			if hit, ok := spotify.MatchExternalCandidate(want, results, true); ok {
@@ -180,9 +189,10 @@ func (a *app) resolveExternalFallback(
 				if recordThrottle(err) {
 					return nil, err
 				}
+				searchFailed = true
 			}
 		}
-		if !throttled && ctx.Err() == nil {
+		if !throttled && !searchFailed && ctx.Err() == nil {
 			cache.mu.Lock()
 			if cache.spotifyMissedUntil == nil {
 				cache.spotifyMissedUntil = map[string]time.Time{}

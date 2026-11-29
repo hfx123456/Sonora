@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"sync"
 )
@@ -41,10 +42,18 @@ func (l *logFile) open() error {
 		l.f.Close()
 		l.f = nil
 	}
-	if fi, err := os.Stat(l.path); err == nil && fi.Size() >= maxLog {
-		os.Rename(l.path, l.path+".1")
+	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
+		return err
 	}
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if fi, err := os.Stat(l.path); err == nil && fi.Size() >= maxLog {
+		if os.Rename(l.path, l.path+".1") != nil {
+			// On Windows a locked file cannot be renamed; truncate in place so
+			// subsequent writes do not thrash rotation on every log line.
+			flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		}
+	}
+	f, err := os.OpenFile(l.path, flags, 0o600)
 	if err != nil {
 		return err
 	}

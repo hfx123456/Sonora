@@ -131,8 +131,13 @@ func (a *app) cancelNetEaseImport() {
 	}
 }
 
+var neteaseCookieURLs = []string{"https://music.163.com/", "https://y.music.163.com/"}
+
 func (a *app) signOutNetEase() {
 	a.closeNetEaseLoginWindow()
+	if a.win != nil {
+		clearWebViewCookies(neteaseCookieURLs)
+	}
 	a.settings.clearNetEaseAccount()
 	a.settings.save()
 	a.syncNetEaseCookieCache("")
@@ -437,6 +442,8 @@ func (a *app) openNetEaseLogin() {
 	a.netease.err = ""
 	a.netease.status = "请在弹出的窗口中扫码登录网易云音乐，登录成功后将自动读取歌单…"
 
+	clearWebViewCookies(neteaseCookieURLs)
+
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:  "扫码登录网易云音乐",
 		URL:    "https://music.163.com/",
@@ -460,7 +467,7 @@ func (a *app) openNetEaseLogin() {
 	w.Show()
 	w.Focus()
 
-	cookieURLs := []string{"https://music.163.com/", "https://y.music.163.com/"}
+	cookieURLs := neteaseCookieURLs
 	go func() {
 		lastChecked := ""
 		var retryAt time.Time
@@ -801,7 +808,7 @@ func (a *app) neteaseImportDialog(c *ui.Context) {
 		ui.Box(c).Height(1).Background(p.hairline)
 
 		// Optional NetEase account section for browsing personal/private playlists.
-		loggedIn := a.settings.NetEaseUserID > 0 && a.settings.neteaseCookie() != ""
+		loggedIn := a.settings.NetEaseUserID > 0 && a.neteasePlaybackCookie() != ""
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				title := "我的网易云歌单"

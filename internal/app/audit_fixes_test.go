@@ -1,6 +1,10 @@
 package app
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -97,5 +101,103 @@ func TestToggleLikeUpdatesLikedPlaylistWithoutWiping(t *testing.T) {
 	pl = a.playlists[spotify.LikedURI]
 	if pl == nil || len(pl.Tracks) != 1 || pl.Tracks[0].ID != "old" {
 		t.Fatalf("after unlike: got %+v, want [old]", pl)
+	}
+}
+
+// saveSession must be a no-op rather than panicking when quitting before player initialization.
+func TestSaveSessionNilPlayerDoesNotPanic(t *testing.T) {
+	a := &app{}
+	a.saveSession()
+}
+
+// playbackTracker.matchesURI must continue matching the original track URI after binding a relinked Connect track.
+func TestPlaybackTrackerMatchesRelinkedTrack(t *testing.T) {
+	now := time.Now()
+	pt := newPlaybackTracker(now)
+	pt.start("spotify:track:orig123", "", "", 0, 180000, 0, 0, true, now)
+	pt.bind("spotify:track:linked456", "orig123", "m1", "s1", 1000, 180000, 0, 0, true, now.Add(time.Second), false)
+	if !pt.matchesURI("spotify:track:orig123") {
+		t.Fatal("tracker should still match original URI after relinked bind")
+	}
+	if !pt.matchesURI("spotify:track:linked456") {
+		t.Fatal("tracker should match relinked URI after bind")
+	}
+	if pt.matchesURI("spotify:track:other789") {
+		t.Fatal("tracker should not match unrelated track URI")
+	}
+}
+
+// resolveExternalFallback must not cache a 10-minute miss on transient search errors and must not search Spotify when primary provider returned 429.
+func TestExternalFallbackTransientErrorAndPrimaryThrottle(t *testing.T) {
+	a := newTestApp()
+	tr := spotify.Track{
+		ID:      "qq:001",
+		Name:    "Test Song",
+		Artists: []spotify.Artist{{Name: "Test Artist"}},
+	}
+
+	// Transient search error should not populate spotifyMissedUntil.
+	searchCalls := 0
+	_, err := a.resolveExternalFallback(
+		context.Background(),
+		"QQ 音乐",
+		tr,
+		spotify.ErrQQUnavailable,
+		func(q string, limit int) ([]spotify.Track, error) {
+			searchCalls++
+			return nil, errors.New("network timeout")
+		},
+		func(uri string) (*spotify.Media, error) {
+			return nil, errors.New("unused")
+		},
+	)
+	if err == nil || searchCalls == 0 {
+		t.Fatalf("expected fallback error after search attempt, err=%v calls=%d", err, searchCalls)
+	}
+	cache := a.externalCache()
+	cache.mu.RLock()
+	missed := cache.spotifyMissedUntil[tr.ID]
+	cache.mu.RUnlock()
+	if !missed.IsZero() {
+		t.Fatalf("transient search error poisoned spotifyMissedUntil: %v", missed)
+	}
+
+	// Primary provider 429 should return Throttled directly without hammering Spotify search.
+	searchCalls = 0
+	primary429 := &spotify.Throttled{Wait: 15 * time.Second}
+	_, err = a.resolveExternalFallback(
+		context.Background(),
+		"QQ 音乐",
+		tr,
+		primary429,
+		func(q string, limit int) ([]spotify.Track, error) {
+			searchCalls++
+			return nil, nil
+		},
+		func(uri string) (*spotify.Media, error) {
+			return nil, nil
+		},
+	)
+	var thr *spotify.Throttled
+	if !errors.As(err, &thr) {
+		t.Fatalf("expected *spotify.Throttled, got %v", err)
+	}
+	if searchCalls != 0 {
+		t.Fatalf("expected 0 Spotify search calls on primary 429, got %d", searchCalls)
+	}
+}
+
+// logFile.open must create missing parent directories on a fresh install.
+func TestLogFileCreatesMissingParentDir(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "nested", "sonora.log")
+	lf := &logFile{path: p}
+	defer func() {
+		debug.SetCrashOutput(nil, debug.CrashOptions{})
+		if lf.f != nil {
+			lf.f.Close()
+		}
+	}()
+	if _, err := lf.Write([]byte("hello\n")); err != nil {
+		t.Fatalf("logFile.Write failed with missing parent dir: %v", err)
 	}
 }

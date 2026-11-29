@@ -1579,6 +1579,7 @@ func putCloudFile(ctx context.Context, localPath, targetURL, auth string) error 
 	// Use a client without short timeout for large FLAC uploads.
 	uploadClient := &http.Client{
 		Timeout:       10 * time.Minute,
+		Transport:     cloudHTTPClient.Transport,
 		CheckRedirect: cloudHTTPClient.CheckRedirect,
 	}
 	res, err := uploadClient.Do(req)

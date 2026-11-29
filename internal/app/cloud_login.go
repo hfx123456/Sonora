@@ -41,6 +41,18 @@ func collectWebViewCookies(urls []string) string {
 	return strings.Join(parts, "; ")
 }
 
+var clearWebViewCookies = func(urls []string) {
+	for _, u := range urls {
+		list, err := mygo.Cookies.List(mygo.CookieFilter{URL: u})
+		if err != nil {
+			continue
+		}
+		for _, k := range list {
+			_ = mygo.Cookies.Delete(k)
+		}
+	}
+}
+
 func (a *app) closeCloudLoginWindow() {
 	a.cloudLoginGen++
 	if a.cloudLoginWin != nil {
@@ -88,6 +100,8 @@ func (a *app) openCloudWebLogin(provider string) {
 
 	customName := strings.TrimSpace(a.cloudFormName)
 	folder := strings.TrimSpace(a.cloudFormFolder)
+
+	clearWebViewCookies(cookieURLs)
 
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:  title,

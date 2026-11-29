@@ -26,6 +26,9 @@ var sessionPath = func() (string, error) {
 
 // saveSession keeps where playback is, if it moved on since last kept.
 func (a *app) saveSession() {
+	if a.pl == nil {
+		return
+	}
 	s, ok := a.pl.Session()
 	if !ok {
 		return

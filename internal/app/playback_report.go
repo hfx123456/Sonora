@@ -90,9 +90,10 @@ type playbackTracker struct {
 	mu           sync.Mutex
 	sessionID    string
 	seqID        int64
-	active       bool
-	uri          string
-	machineID    string
+	active        bool
+	uri           string
+	linkedFromURI string
+	machineID     string
 	stateID      string
 	startPosMs   int64
 	lastPosMs    int64
@@ -163,6 +164,15 @@ func (pt *playbackTracker) currentURI() string {
 	return pt.uri
 }
 
+func (pt *playbackTracker) matchesURI(uri string) bool {
+	pt.mu.Lock()
+	defer pt.mu.Unlock()
+	if !pt.active || uri == "" {
+		return false
+	}
+	return pt.uri == uri || (pt.linkedFromURI != "" && pt.linkedFromURI == uri)
+}
+
 // start initializes tracking for a newly loaded track and returns the consumed
 // previous_position (the ending position of the previous track, if any).
 func (pt *playbackTracker) start(uri, machineID, stateID string, startPosMs, durMs int64, bitrate, format int, playing bool, now time.Time) *int64 {
@@ -170,6 +180,7 @@ func (pt *playbackTracker) start(uri, machineID, stateID string, startPosMs, dur
 	defer pt.mu.Unlock()
 	pt.active = uri != ""
 	pt.uri = uri
+	pt.linkedFromURI = ""
 	pt.machineID = machineID
 	pt.stateID = stateID
 	pt.startPosMs = max(0, startPosMs)
@@ -194,10 +205,15 @@ func (pt *playbackTracker) start(uri, machineID, stateID string, startPosMs, dur
 func (pt *playbackTracker) bind(uri, linkedFrom, machineID, stateID string, posMs, durMs int64, bitrate, format int, playing bool, now time.Time, takePrev bool) *int64 {
 	pt.mu.Lock()
 	defer pt.mu.Unlock()
-	matched := pt.active && (pt.uri == uri || (linkedFrom != "" && pt.uri == "spotify:track:"+linkedFrom))
+	linkedFromURI := ""
+	if linkedFrom != "" {
+		linkedFromURI = "spotify:track:" + linkedFrom
+	}
+	matched := pt.active && (pt.uri == uri || (linkedFromURI != "" && (pt.uri == linkedFromURI || pt.linkedFromURI == linkedFromURI)))
 	if !matched {
 		pt.active = uri != ""
 		pt.uri = uri
+		pt.linkedFromURI = linkedFromURI
 		pt.machineID = machineID
 		pt.stateID = stateID
 		pt.startPosMs = max(0, posMs)
@@ -220,6 +236,9 @@ func (pt *playbackTracker) bind(uri, linkedFrom, machineID, stateID string, posM
 		return nil
 	}
 	pt.uri = uri
+	if linkedFromURI != "" {
+		pt.linkedFromURI = linkedFromURI
+	}
 	pt.machineID = machineID
 	pt.stateID = stateID
 	if playing {
@@ -479,7 +498,7 @@ func (a *app) finalizePlaybackWith(nextStateID string, sendConnectFinal bool) {
 		return
 	}
 	posMs := int64(-1)
-	if cur := a.pl.Current(); cur != nil && cur.URI() == state.tracker.currentURI() {
+	if cur := a.pl.Current(); cur != nil && state.tracker.matchesURI(cur.URI()) {
 		posMs = a.pl.Position().Milliseconds()
 		if durMs := a.pl.Duration().Milliseconds(); durMs > 0 {
 			posMs = min(posMs, durMs)
@@ -519,8 +538,7 @@ func (a *app) connectPlaybackChanged() {
 	}
 	bitrate, format, _ := a.pl.MediaInfo()
 	playing := a.pl.Playing() && !a.pl.Loading() && a.pl.Ready()
-	trackedURI := state.tracker.currentURI()
-	if trackedURI != "" && trackedURI != cur.URI() && !a.pl.Awaiting() {
+	if state.tracker.isActive() && !state.tracker.matchesURI(cur.URI()) && !a.pl.Awaiting() {
 		// An async transition (radio/Smart Shuffle feed, error skip, or
 		// state.lost progression) moved to a new track outside playHere.
 		a.finalizePlayback("")

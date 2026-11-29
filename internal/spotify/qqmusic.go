@@ -314,6 +314,9 @@ func qqDo(ctx context.Context, method, fullURL, cookie string, body []byte, out 
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return &Throttled{Wait: RetryAfter(res.Header)}
+	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("qqmusic: HTTP %d", res.StatusCode)
 	}
