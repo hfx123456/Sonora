@@ -1040,12 +1040,16 @@ func (a *app) connectControl(action string, value any) bool {
 	case "queue":
 		// Played through Connect, Spotify holds the queue and says what
 		// plays next: a song only put in Vinyl's was dropped at its next
-		// word. It is put in Spotify's, as phones queue one.
+		// word. It is put in Spotify's, as phones queue one. Non-Spotify
+		// tracks (local/cloud/NetEase/QQ) cannot be queued on Spotify Connect.
+		track := value.(spotify.Track)
+		if track.Local() {
+			return false
+		}
 		if (state.ref == nil || state.localQueue) && !a.pl.IsRemote() {
 			return false
 		}
 		action = "add_to_queue"
-		track := value.(spotify.Track)
 		extra["track"] = map[string]any{"uri": track.URI(), "metadata": map[string]string{"is_queued": "true"}, "provider": "queue"}
 	case "skip_next", "skip_prev":
 	case "skip_prev_track":

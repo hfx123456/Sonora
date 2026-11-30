@@ -149,6 +149,25 @@ func TestPlayNextAfterShuffleDedup(t *testing.T) {
 	}
 }
 
+// AddToQueue must accept a track whose queue index was deduplicated out of p.order by shuffleOrder.
+func TestAddToQueueAfterShuffleDedup(t *testing.T) {
+	p := New(func(fn func()) { fn() })
+	dup := spotify.Track{ID: "netease:100", Name: "说好不哭", Artists: []spotify.Artist{{Name: "周杰伦"}}}
+	p.Cue([]spotify.Track{
+		{ID: "sp-start", Name: "开场曲", Artists: []spotify.Artist{{Name: "歌手A"}}},
+		dup,
+		{ID: "sp-cry", Name: "說好不哭", Artists: []spotify.Artist{{Name: "周杰倫"}}},
+	})
+	p.at, p.track = 0, &p.queue[0]
+	p.ToggleShuffle()
+	if !p.AddToQueue(dup) {
+		t.Fatal("AddToQueue wrongly rejected track deduplicated out of p.order")
+	}
+	if got := played(p); got[len(got)-1] != dup.ID {
+		t.Fatalf("AddToQueue did not append deduplicated track: %v", got)
+	}
+}
+
 // Turning shuffle off via SetShuffleMode or ConnectOptions after dedup must restore the full queue without leaving p.at out of bounds.
 func TestDisableShuffleAfterDedupRestoresFullQueue(t *testing.T) {
 	for _, viaConnect := range []bool{false, true} {

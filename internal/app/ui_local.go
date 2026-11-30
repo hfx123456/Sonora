@@ -102,12 +102,17 @@ func (a *app) testCloudForm() {
 		a.cloudFormErr, a.cloudFormOK = err.Error(), ""
 		return
 	}
+	a.cloudFormTestGen++
+	gen := a.cloudFormTestGen
 	a.cloudFormTesting, a.cloudFormErr, a.cloudFormOK = true, "", ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := testCloudSource(ctx, src)
 		a.post(func() {
+			if a.cloudFormTestGen != gen {
+				return
+			}
 			a.cloudFormTesting = false
 			if err != nil {
 				a.cloudFormErr, a.cloudFormOK = err.Error(), ""
@@ -266,12 +271,17 @@ func (a *app) testQuarkForm() {
 		a.cloudFormErr, a.cloudFormOK = "请先粘贴夸克网盘 Cookie", ""
 		return
 	}
+	a.cloudFormTestGen++
+	gen := a.cloudFormTestGen
 	a.cloudFormTesting, a.cloudFormErr, a.cloudFormOK = true, "", ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := testQuarkSource(ctx, cookie)
 		a.post(func() {
+			if a.cloudFormTestGen != gen {
+				return
+			}
 			a.cloudFormTesting = false
 			if err != nil {
 				a.cloudFormErr, a.cloudFormOK = err.Error(), ""
@@ -323,12 +333,17 @@ func (a *app) test115Form() {
 		a.cloudFormErr, a.cloudFormOK = "请先粘贴 115 网盘 Cookie", ""
 		return
 	}
+	a.cloudFormTestGen++
+	gen := a.cloudFormTestGen
 	a.cloudFormTesting, a.cloudFormErr, a.cloudFormOK = true, "", ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := test115Source(ctx, cookie)
 		a.post(func() {
+			if a.cloudFormTestGen != gen {
+				return
+			}
 			a.cloudFormTesting = false
 			if err != nil {
 				a.cloudFormErr, a.cloudFormOK = err.Error(), ""
@@ -373,6 +388,8 @@ func (a *app) save115Form() {
 
 func (a *app) resetCloudForm() {
 	a.cancelCloudOAuth()
+	a.cloudFormTestGen++
+	a.cloudFormTesting = false
 	a.cloudFormOpen = false
 	a.cloudFormAdvanced = false
 	a.cloudFormName, a.cloudFormURL, a.cloudFormFolder = "", "", ""

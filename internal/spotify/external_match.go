@@ -203,8 +203,9 @@ func crossScriptParenAlias(title, outer string) string {
 
 // localizedCJKArtistsMatch reports whether a Japanese Kanji+Kana artist name
 // (e.g. "川嶋あい", "宇多田ヒカル") matches its Chinese/Kanji localized name on
-// Spotify (e.g. "川嶋愛", "宇多田光") by sharing simplified Han characters while
-// differing in Kana presence.
+// Spotify (e.g. "川嶋愛", "宇多田光") by requiring at least 2 shared simplified
+// Han characters (or a matching leading surname when one name has only 1 Han
+// character) while differing in Kana presence.
 func localizedCJKArtistsMatch(want, got []string) bool {
 	hasKana := func(s string) bool {
 		for _, r := range s {
@@ -214,29 +215,43 @@ func localizedCJKArtistsMatch(want, got []string) bool {
 		}
 		return false
 	}
-	hanRunes := func(s string) map[rune]bool {
-		m := map[rune]bool{}
+	hanList := func(s string) []rune {
+		var out []rune
 		for _, r := range lyrics.FoldRaw(s) {
 			if unicode.Is(unicode.Han, r) {
-				m[r] = true
+				out = append(out, r)
 			}
 		}
-		return m
+		return out
 	}
 	for _, w := range want {
 		wk := hasKana(w)
-		wh := hanRunes(w)
+		wh := hanList(w)
 		if len(wh) == 0 {
 			continue
+		}
+		wSet := make(map[rune]bool, len(wh))
+		for _, r := range wh {
+			wSet[r] = true
 		}
 		for _, g := range got {
 			if wk == hasKana(g) {
 				continue
 			}
-			for r := range hanRunes(g) {
-				if wh[r] {
-					return true
+			gh := hanList(g)
+			if len(gh) == 0 {
+				continue
+			}
+			shared := 0
+			seen := map[rune]bool{}
+			for _, r := range gh {
+				if wSet[r] && !seen[r] {
+					seen[r] = true
+					shared++
 				}
+			}
+			if shared >= 2 || (shared == 1 && (len(wh) == 1 || len(gh) == 1) && wh[0] == gh[0]) {
+				return true
 			}
 		}
 	}

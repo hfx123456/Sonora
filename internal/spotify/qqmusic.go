@@ -106,9 +106,9 @@ func QQSearchQueries(t QQPlaylistTrack) []string {
 var (
 	reQQDigits       = regexp.MustCompile(`^\d{4,}$`)
 	reQQPlaylistPath = regexp.MustCompile(`(?i)playlist/(\d+)`)
-	reQQDisstidQuery = regexp.MustCompile(`(?i)(?:disstid|id)=(\d{4,})`)
+	reQQDisstidQuery = regexp.MustCompile(`(?i)(?:^|[?&#])(?:disstid|id)=(\d{4,})`)
 	reQQShortURL     = regexp.MustCompile(`https?://(?:c6\.y\.qq\.com|i\.y\.qq\.com|y\.qq\.com)[^\s"']+`)
-	reQQMetaID       = regexp.MustCompile(`(?i)(?:playlist/|disstid=|id=)(\d{4,})`)
+	reQQMetaID       = regexp.MustCompile(`(?i)(?:playlist/|(?:^|[?&#"'\s])(?:disstid|id)=)(\d{4,})`)
 )
 
 // ParseQQPlaylistID extracts a QQ Music playlist ID from a bare numeric ID,

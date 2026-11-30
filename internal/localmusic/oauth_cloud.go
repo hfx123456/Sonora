@@ -112,6 +112,7 @@ type OAuthResult struct {
 
 type oauthTokenEntry struct {
 	mu             sync.Mutex
+	refreshMu      sync.Mutex
 	source         CloudSource
 	knownRefreshes map[string]struct{}
 	accessToken    string
@@ -301,21 +302,45 @@ func oauthHeadersForURL(rawURL string) map[string]string {
 
 func (e *oauthTokenEntry) validAccessToken(ctx context.Context) (string, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.accessToken != "" && time.Now().Before(e.expiresAt.Add(-2*time.Minute)) {
-		return e.accessToken, nil
+		tok := e.accessToken
+		e.mu.Unlock()
+		return tok, nil
+	}
+	e.mu.Unlock()
+
+	// Serialize network refreshes per entry without holding e.mu across HTTP I/O,
+	// so registerOAuthSources / CurrentOAuthRefreshToken on the UI thread never block.
+	e.refreshMu.Lock()
+	defer e.refreshMu.Unlock()
+
+	e.mu.Lock()
+	if e.accessToken != "" && time.Now().Before(e.expiresAt.Add(-2*time.Minute)) {
+		tok := e.accessToken
+		e.mu.Unlock()
+		return tok, nil
 	}
 	if e.refreshToken == "" {
+		e.mu.Unlock()
 		return "", errors.New("云盘登录已失效，请重新授权")
 	}
-	tok, newRefresh, expiresIn, err := refreshOAuthToken(ctx, e.source.EffectiveType(), e.source.ClientID, e.source.ClientSecret, e.refreshToken)
+	kind := e.source.EffectiveType()
+	clientID := e.source.ClientID
+	clientSecret := e.source.ClientSecret
+	refreshTok := e.refreshToken
+	sourceID := e.source.ID
+	e.mu.Unlock()
+
+	tok, newRefresh, expiresIn, err := refreshOAuthToken(ctx, kind, clientID, clientSecret, refreshTok)
 	if err != nil {
 		return "", err
 	}
-	e.accessToken = tok
 	if expiresIn <= 0 {
 		expiresIn = 3600
 	}
+	rotated := false
+	e.mu.Lock()
+	e.accessToken = tok
 	e.expiresAt = time.Now().Add(time.Duration(expiresIn) * time.Second)
 	if newRefresh != "" && newRefresh != e.refreshToken {
 		if e.knownRefreshes == nil {
@@ -326,11 +351,13 @@ func (e *oauthTokenEntry) validAccessToken(ctx context.Context) (string, error) 
 		}
 		e.knownRefreshes[newRefresh] = struct{}{}
 		e.refreshToken = newRefresh
-		if e.source.ID != "" {
-			notifyCloudTokenRefresh(e.source.ID, newRefresh)
-		}
+		rotated = sourceID != ""
 	}
-	return e.accessToken, nil
+	e.mu.Unlock()
+	if rotated {
+		notifyCloudTokenRefresh(sourceID, newRefresh)
+	}
+	return tok, nil
 }
 
 func randomBase64URL(n int) (string, error) {

@@ -207,6 +207,23 @@ func TestMatchExternalCandidateLocalizedCJKArtist(t *testing.T) {
 	if hit, ok := MatchExternalCandidate(unrelated, cands, true); ok {
 		t.Fatalf("unrelated artist should not match, got %+v", hit)
 	}
+	// Unrelated Kanji+Kana artist sharing only 1 common Han character must not match without album.
+	singleHanOverlap := ExternalTrackQuery{
+		Name:     "それが大事",
+		Artists:  []string{"川村ゆみ"},
+		Duration: 289000,
+	}
+	if hit, ok := MatchExternalCandidate(singleHanOverlap, cands, true); ok {
+		t.Fatalf("single-Han overlap artist should not match, got %+v", hit)
+	}
+}
+
+// ParseQQPlaylistID must not match unrelated *id= query parameters like userid= or dirid=.
+func TestParseQQPlaylistIDBoundary(t *testing.T) {
+	got, err := ParseQQPlaylistID("https://y.qq.com/n/ryqq/playlist?userid=12345678&dirid=99999&id=8830633219")
+	if err != nil || got != "8830633219" {
+		t.Fatalf("ParseQQPlaylistID = (%q, %v), want 8830633219", got, err)
+	}
 }
 
 // MatchExternalCandidate and ExternalSearchQueries must handle Japanese Shinjitai, reverse bilingual parens, Full Ver., and dual cross-script tracks with matching albums.

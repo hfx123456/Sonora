@@ -626,7 +626,9 @@ func (p *Player) PlayRadioContext(name, contextURI string, tracks []spotify.Trac
 	p.shuffle, p.smartShuffle = false, false
 	p.PlayQueueContext(tracks, 0, contextURI)
 	p.shuffle, p.smartShuffle = shuffle, smart
-	p.AttachRadio(name, feed)
+	if !p.IsRemote() {
+		p.AttachRadio(name, feed)
+	}
 }
 
 // RadioFrom makes the track playing the first of a radio's queue, which
@@ -778,11 +780,15 @@ func (p *Player) AddToQueue(tr spotify.Track) bool {
 	if p.control("queue", tr) {
 		return true
 	}
-	if slices.ContainsFunc(p.queue, func(t spotify.Track) bool { return t.ID == tr.ID }) {
+	if slices.ContainsFunc(p.order, func(idx int) bool { return p.queue[idx].ID == tr.ID }) {
 		return false
 	}
-	p.order = append(p.order, len(p.queue))
-	p.queue = append(p.queue, tr)
+	if i := slices.IndexFunc(p.queue, func(t spotify.Track) bool { return t.ID == tr.ID }); i >= 0 {
+		p.order = append(p.order, i)
+	} else {
+		p.order = append(p.order, len(p.queue))
+		p.queue = append(p.queue, tr)
+	}
 	p.sync()
 	return true
 }
@@ -1694,7 +1700,7 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 					return
 				}
 				if t.Cloud() || t.NetEase() || t.QQMusic() {
-					p.unlessOffline(netFault(err), func() {
+					skipNow := func() {
 						if len(p.order) == 0 {
 							p.playing = false
 							p.sync()
@@ -1710,7 +1716,15 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 							p.err = "云盘歌曲暂时无法播放"
 						}
 						p.skip(curAt, skipped)
-					})
+					}
+					// Explicit provider unavailability (VIP/trial-only/no audio) must skip
+					// directly instead of probing Spotify reachability via unlessOffline.
+					if !netFault(err) {
+						p.stop()
+						skipNow()
+						return
+					}
+					p.unlessOffline(true, skipNow)
 					return
 				}
 				if !errors.Is(err, spotify.ErrNoAudioHere) {

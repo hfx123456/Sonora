@@ -242,6 +242,7 @@ type app struct {
 	cloudFormClientID    string
 	cloudFormSecret      string
 	cloudFormTesting     bool
+	cloudFormTestGen     int
 	cloudFormAuthing     bool
 	cloudOAuthCancel     func()
 	cloudFormErr         string

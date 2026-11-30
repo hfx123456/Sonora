@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"slices"
 	"sync"
 
 	"vinyl/internal/player"
@@ -153,7 +152,23 @@ func (a *app) sendLocalConnectPlay() {
 	if at < 0 || at >= len(order) {
 		return
 	}
-	request := player.QueueRequest{Tracks: slices.Clone(a.pl.Queue()), Start: order[at], ContextURI: state.contextURI}
+	all := a.pl.Queue()
+	curIdx := order[at]
+	if curIdx < 0 || curIdx >= len(all) || all[curIdx].Local() {
+		return
+	}
+	spTracks := make([]spotify.Track, 0, len(all))
+	spStart := 0
+	for i, tr := range all {
+		if tr.Local() {
+			continue
+		}
+		if i == curIdx {
+			spStart = len(spTracks)
+		}
+		spTracks = append(spTracks, tr)
+	}
+	request := player.QueueRequest{Tracks: spTracks, Start: spStart, ContextURI: state.contextURI}
 	body := connectPlayBody(request)
 	body["options"].(map[string]any)["seek_to"] = a.pl.Position().Milliseconds()
 	body["options"].(map[string]any)["initially_paused"] = !a.pl.Playing()

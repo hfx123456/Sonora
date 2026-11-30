@@ -562,6 +562,10 @@ func (a *app) addManyToHybrid(pid string, tracks []spotify.Track) (added, skippe
 		a.saveHybridStore()
 	}
 	switch {
+	case added == 0 && upgraded > 0 && skipped > 0:
+		a.toast = fmt.Sprintf("已升级 %d 首高优先级音源（跳过 %d 首重复）", upgraded, skipped)
+	case added == 0 && upgraded > 0:
+		a.toast = fmt.Sprintf("已升级 %d 首高优先级音源", upgraded)
 	case added == 0 && skipped > 0:
 		a.toast = "歌单中的歌曲已全部在混合歌单中"
 	case added == 0:

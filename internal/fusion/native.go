@@ -40,15 +40,14 @@ func runNativeBridge(ctx context.Context, _ string, req Request) ([]byte, Result
 		local = convertLyrics(req.Raw, req.Translation, "本地歌词")
 		hasTrans := hasRealTranslation(local.Lines)
 		hasSynced := false
-		hasZh := false
-		for _, ln := range local.Lines {
+		lrcLines := make([]lyrics.Line, len(local.Lines))
+		for i, ln := range local.Lines {
 			if !ln.Unsynced {
 				hasSynced = true
 			}
-			if isChineseText(ln.Text) {
-				hasZh = true
-			}
+			lrcLines[i] = lyrics.Line{Text: ln.Text}
 		}
+		hasZh := lyrics.Chinese(lrcLines)
 		if hasTrans || (hasSynced && hasZh) || req.ParseOnly {
 			if len(local.Lines) == 0 {
 				return nil, Result{}, errors.New("未找到匹配歌词，可载入本地双语歌词文件")
