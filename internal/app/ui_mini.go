@@ -32,6 +32,8 @@ type miniState struct {
 	win       *mygo.Window
 	style     string
 	placing   bool
+	menuOpen  bool
+	prevHover bool
 	saveTimer *time.Timer
 	scrub     scrubState
 }
@@ -363,6 +365,12 @@ func (a *app) ensureMiniWindow(bounds mygo.Rectangle, style string) {
 			a.closeMiniWindow()
 		})
 		w.OnMove(a.onMiniMove)
+		w.OnBlur(func() {
+			if a.mini.menuOpen {
+				a.mini.menuOpen = false
+				a.redraw()
+			}
+		})
 		mygo.Screen.OnDisplaysChanged(func() {
 			if a.settings.MiniPlayer {
 				a.syncMiniPlayer()
@@ -469,7 +477,85 @@ func (a *app) closeMiniPlayer() {
 	}
 }
 
+func (a *app) miniPlaylistSubmenus(menu *ui.Menu, tr *spotify.Track) bool {
+	if tr == nil || tr.Episode {
+		return false
+	}
+	chosen := false
+	if a.profile != nil && !tr.Local() {
+		menu.Submenu("添加到歌单", func(m *ui.Menu) {
+			if m.Item("新建歌单…").Chosen() {
+				chosen = true
+				a.restoreMainFromMini()
+				a.newPlaylist(tr)
+			}
+			var to []*spotify.Playlist
+			for i := range a.mine {
+				if pl := &a.mine[i]; !pl.Liked() {
+					to = append(to, pl)
+				}
+			}
+			if len(to) > 0 {
+				m.Separator()
+			}
+			for _, pl := range to {
+				if m.Item(pl.Name).Chosen() {
+					chosen = true
+					a.addTo(pl.ID, tr)
+				}
+			}
+		})
+	}
+	menu.Submenu("添加到混合歌单", func(m *ui.Menu) {
+		if m.Item("新建混合歌单…").Chosen() {
+			chosen = true
+			a.restoreMainFromMini()
+			a.newHybridPlaylist(tr)
+		}
+		if len(a.hybrids) > 0 {
+			m.Separator()
+		}
+		for i := range a.hybrids {
+			pl := &a.hybrids[i]
+			if m.Item(pl.Name).Chosen() {
+				chosen = true
+				a.addToHybrid(pl.ID, tr)
+			}
+		}
+	})
+	return chosen
+}
+
+func (a *app) miniTrackMenu(tr *spotify.Track) func(*ui.Menu) {
+	return func(m *ui.Menu) {
+		chosen := a.miniPlaylistSubmenus(m, tr)
+		if !tr.Local() && !tr.Episode {
+			m.Separator()
+			label := "喜欢这首歌"
+			if a.liked[libraryID(tr)] {
+				label = "取消喜欢"
+			}
+			if m.Item(label).Chosen() {
+				chosen = true
+				a.toggleLike(tr)
+			}
+		}
+		m.Separator()
+		if m.Item("复制歌名和歌手").Chosen() {
+			chosen = true
+			copyText(tr.Name + " - " + tr.ArtistNames())
+		}
+		// Keep the hover transport bar pinned while the native popup menu is open,
+		// and release it once an item is chosen.
+		a.mini.menuOpen = !chosen
+	}
+}
+
 func (a *app) miniMenu(menu *ui.Menu) {
+	if cur := a.pl.Current(); cur != nil && !cur.Episode {
+		a.miniPlaylistSubmenus(menu, cur)
+		menu.Separator()
+	}
 	style := a.settings.effectiveMiniStyle()
 	if menu.Item("紧凑长条").Checked(style == miniStyleBar).Chosen() {
 		a.setMiniStyle(miniStyleBar)
@@ -628,7 +714,12 @@ func (a *app) miniBarView(c *ui.Context, pal palette) {
 	shell := ui.Box(c.Key("mini-bar-shell")).Fill().Radius(rad).
 		Shadow(0, 8, 22, -4, shadowCol)
 
-	hovered := shell.Hovered()
+	shellHover := shell.Hovered()
+	if shellHover && !a.mini.prevHover {
+		a.mini.menuOpen = false
+	}
+	a.mini.prevHover = shellHover
+	hovered := shellHover || a.mini.menuOpen
 	hoverAlpha := shell.AnimateTo("mini-bar-hover", boolFloat(hovered), ui.Animation{Duration: 160 * time.Millisecond})
 
 	shell.Children(func() {
@@ -925,19 +1016,25 @@ func (a *app) miniCardView(c *ui.Context, pal palette) {
 						ui.Text(c, artist).FontSize(11).TextColor(pal.muted).SingleLine()
 					})
 
-					if cur != nil && !cur.Local() && !cur.Episode {
-						liked := a.liked[libraryID(cur)]
-						heartIcon := iconHeart
-						heartCol := pal.muted
-						heartTip := "喜欢这首歌"
-						if liked {
-							heartIcon = iconHeartFill
-							heartCol = pal.accent
-							heartTip = "取消喜欢"
-						}
-						if miniActionBtn(c.Key("card-like"), heartIcon, 14, 24, heartCol, pal.accent, pal.hover, heartTip).Clicked() {
-							a.toggleLike(cur)
-						}
+					if cur != nil && !cur.Episode {
+						ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
+							if !cur.Local() {
+								liked := a.liked[libraryID(cur)]
+								heartIcon := iconHeart
+								heartCol := pal.muted
+								heartTip := "喜欢这首歌"
+								if liked {
+									heartIcon = iconHeartFill
+									heartCol = pal.accent
+									heartTip = "取消喜欢"
+								}
+								if miniActionBtn(c.Key("card-like"), heartIcon, 14, 24, heartCol, pal.accent, pal.hover, heartTip).Clicked() {
+									a.toggleLike(cur)
+								}
+							}
+							miniActionBtn(c.Key("card-more"), iconMore, 14, 24, pal.muted, pal.text, pal.hover, "添加到歌单 / 更多").
+								Menu(a.miniTrackMenu(cur))
+						})
 					}
 				})
 
@@ -1030,10 +1127,10 @@ func (a *app) miniTransport(c *ui.Context, color, dim, on ui.Color, onDarkOverla
 		row.Gap(2)
 	}
 	row.Children(func() {
-		btnSize := float32(26)
-		navSize := float32(28)
-		playBox := float32(32)
-		playIconSize := float32(18)
+		btnSize := float32(24)
+		navSize := float32(26)
+		playBox := float32(30)
+		playIconSize := float32(17.5)
 		if spread {
 			btnSize = 28
 			navSize = 30
@@ -1066,6 +1163,12 @@ func (a *app) miniTransport(c *ui.Context, color, dim, on ui.Color, onDarkOverla
 		}
 		if btn("mini-repeat", ricon, 12.5, btnSize, repeatCol, rtip).Clicked() {
 			a.cycleRepeat()
+		}
+		if !spread {
+			if cur := pl.Current(); cur != nil && !cur.Episode {
+				btn("mini-more", iconMore, 12.5, btnSize, dim, "更多").
+					Menu(a.miniTrackMenu(cur))
+			}
 		}
 	})
 }
