@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ var (
 	resolveQQPlaylistID  = spotify.ResolveQQPlaylistID
 	searchSpotifyForQQ   = spotify.Search
 	resolveSpotifyForQQ  = spotify.ResolveMedia
+	searchNetEaseForQQ   = spotify.SearchNetEaseSongIDs
 )
 
 type qqImportState struct {
@@ -699,16 +702,51 @@ func (a *app) resolveQQPlayback(ctx context.Context, tr spotify.Track) (*spotify
 	uin := spotify.ParseQQCookieUIN(cookie)
 	media, qqErr := fetchQQSongMedia(ctx, cookie, uin, mid)
 	if qqErr == nil && media != nil {
-		if media.Duration <= 0 {
-			media.Duration = tr.Length()
+		if err := probeExternalMedia(ctx, media); err != nil {
+			log.Printf("QQ 音乐: %q (%s) direct stream unusable (%v), falling back", tr.Name, tr.ID, err)
+			media, qqErr = nil, spotify.ErrQQUnavailable
+		} else {
+			if media.Duration <= 0 {
+				media.Duration = tr.Length()
+			}
+			a.setExternalResolvedSource(tr.ID, "QQ 音乐")
+			return media, nil
 		}
-		a.setExternalResolvedSource(tr.ID, "QQ 音乐")
-		return media, nil
 	}
 	if qqErr == nil {
 		qqErr = spotify.ErrQQUnavailable
 	}
-	return a.resolveExternalFallback(ctx, "QQ 音乐", tr, qqErr, searchSpotifyForQQ, resolveSpotifyForQQ)
+	if m, err := a.resolveExternalFallback(ctx, "QQ 音乐", tr, qqErr, searchSpotifyForQQ, resolveSpotifyForQQ); err == nil && m != nil {
+		return m, nil
+	} else {
+		var thr *spotify.Throttled
+		if errors.As(err, &thr) || ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	// 3. Cross-provider fallback: try NetEase when neither QQ Music nor Spotify has this track.
+	if ids := searchNetEaseForQQ(tr); len(ids) > 0 {
+		neCookie := a.neteasePlaybackCookie()
+		for i, id := range ids {
+			if i >= 3 || ctx.Err() != nil {
+				break
+			}
+			m, err := fetchNetEaseSongMedia(ctx, neCookie, id)
+			if err != nil || m == nil {
+				continue
+			}
+			if probeExternalMedia(ctx, m) != nil {
+				continue
+			}
+			if m.Duration <= 0 {
+				m.Duration = tr.Length()
+			}
+			a.setExternalResolvedSource(tr.ID, "QQ 音乐（已切换 网易云）")
+			log.Printf("QQ 音乐: %q (%s) unavailable on QQ/Spotify, playing NetEase fallback netease:%d", tr.Name, tr.ID, id)
+			return m, nil
+		}
+	}
+	return nil, qqErr
 }
 
 func (a *app) qqImportDialog(c *ui.Context) {

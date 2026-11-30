@@ -206,6 +206,19 @@ func fetchNetEaseSongLyrics(id int64) (lyric, translation string, pureMusic bool
 	return strings.TrimSpace(res.Lrc.Lyric), strings.TrimSpace(res.Tlyric.Lyric), false, nil
 }
 
+// SearchNetEaseSongIDs searches NetEase Cloud Music for matching song IDs for t.
+func SearchNetEaseSongIDs(t Track) []int64 {
+	q := cleanTitle(t.Name)
+	if q == "" {
+		return nil
+	}
+	ids, err := searchNetEaseCandidates(neteaseQuery{text: q}, t, false)
+	if err != nil {
+		return nil
+	}
+	return ids
+}
+
 func searchNetEaseCandidates(query neteaseQuery, t Track, verifyWords bool) ([]int64, error) {
 	q := query.text
 	searchType := "1"

@@ -201,3 +201,56 @@ func TestLogFileCreatesMissingParentDir(t *testing.T) {
 		t.Fatalf("logFile.Write failed with missing parent dir: %v", err)
 	}
 }
+
+// resolveQQPlayback must fall back to Spotify (and NetEase) when the direct QQ stream URL fails probing instead of passing a 403/404 URL to WebView2.
+func TestQQUnusableDirectStreamFallsBackToSpotifyAndNetEase(t *testing.T) {
+	prevQQ := fetchQQSongMedia
+	prevNE := fetchNetEaseSongMedia
+	prevSearch := searchSpotifyForQQ
+	prevResolve := resolveSpotifyForQQ
+	prevNESearch := searchNetEaseForQQ
+	prevProbe := probeExternalMedia
+	defer func() {
+		fetchQQSongMedia = prevQQ
+		fetchNetEaseSongMedia = prevNE
+		searchSpotifyForQQ = prevSearch
+		resolveSpotifyForQQ = prevResolve
+		searchNetEaseForQQ = prevNESearch
+		probeExternalMedia = prevProbe
+	}()
+
+	a := newTestApp()
+	tr := (spotify.QQPlaylistTrack{
+		MID:      "00dead",
+		Name:     "VOiCE",
+		Artists:  []string{"ラヴリーP"},
+		Duration: 202000,
+	}).ToTrack()
+
+	fetchQQSongMedia = func(ctx context.Context, cookie, uin, mid string) (*spotify.Media, error) {
+		return &spotify.Media{File: "https://isure.stream.qqmusic.qq.com/M80000dead.mp3"}, nil
+	}
+	probeExternalMedia = func(ctx context.Context, m *spotify.Media) error {
+		if m != nil && m.File == "https://isure.stream.qqmusic.qq.com/M80000dead.mp3" {
+			return errors.New("audio stream HTTP 403")
+		}
+		return nil
+	}
+	searchSpotifyForQQ = func(q string, limit int) ([]spotify.Track, error) {
+		return nil, nil
+	}
+	searchNetEaseForQQ = func(track spotify.Track) []int64 {
+		return []int64{424242}
+	}
+	fetchNetEaseSongMedia = func(ctx context.Context, cookie string, id int64) (*spotify.Media, error) {
+		return &spotify.Media{File: "http://m701.music.126.net/voice.mp3", Duration: 202 * time.Second}, nil
+	}
+
+	m, err := a.resolveQQPlayback(context.Background(), tr)
+	if err != nil || m == nil || m.File != "http://m701.music.126.net/voice.mp3" {
+		t.Fatalf("expected NetEase cross-fallback after dead QQ stream & Spotify miss, got (%+v, %v)", m, err)
+	}
+	if got := a.trackSourceDisplay(&tr); got != "QQ 音乐（已切换 网易云）" {
+		t.Fatalf("source display = %q, want QQ 音乐（已切换 网易云）", got)
+	}
+}

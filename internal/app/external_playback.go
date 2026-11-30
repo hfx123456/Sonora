@@ -91,6 +91,13 @@ func trackToExternalQuery(tr spotify.Track) spotify.ExternalTrackQuery {
 	}
 }
 
+var probeExternalMedia = func(ctx context.Context, m *spotify.Media) error {
+	if m == nil || m.LocalPath != "" || m.File == "" {
+		return nil
+	}
+	return spotify.ProbeAudioStream(ctx, m.File, m.Headers)
+}
+
 func (a *app) resolveExternalFallback(
 	ctx context.Context,
 	sourceName string,

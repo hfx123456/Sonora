@@ -124,8 +124,13 @@ func TestQQSongMediaDirectTrialAndUnavailable(t *testing.T) {
 	}))
 	defer srv.Close()
 	prevU := qqMusicUBase
+	prevProbe := probeQQStream
 	qqMusicUBase = srv.URL
-	defer func() { qqMusicUBase = prevU }()
+	probeQQStream = func(context.Context, string, map[string]string) error { return nil }
+	defer func() {
+		qqMusicUBase = prevU
+		probeQQStream = prevProbe
+	}()
 
 	m, err := QQSongMedia(context.Background(), "", "", "00free")
 	if err != nil || !strings.HasPrefix(m.File, "https://isure.stream.qqmusic.qq.com/M50000free.mp3") {

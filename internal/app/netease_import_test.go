@@ -23,10 +23,13 @@ func TestNetEaseDirectImportAndPlaybackFallback(t *testing.T) {
 	prevSongMedia := fetchNetEaseSongMedia
 	prevSearch := searchSpotifyForNetEase
 	prevResolve := resolveSpotifyForNetEase
+	prevProbe := probeExternalMedia
+	probeExternalMedia = func(context.Context, *spotify.Media) error { return nil }
 	defer func() {
 		fetchNetEaseSongMedia = prevSongMedia
 		searchSpotifyForNetEase = prevSearch
 		resolveSpotifyForNetEase = prevResolve
+		probeExternalMedia = prevProbe
 		spotify.SetLocalTracks(nil)
 	}()
 

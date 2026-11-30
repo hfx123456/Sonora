@@ -750,28 +750,134 @@ func QQSongMedia(ctx context.Context, cookie, uin, songMID string) (*Media, erro
 	}
 
 	sawTrial := false
-	for _, info := range res.Req0.Data.MidURLInfo {
-		purl := strings.TrimSpace(info.PURL)
-		if purl == "" {
-			continue
+	tryInfos := func(infos []struct {
+		SongMID  string `json:"songmid"`
+		Filename string `json:"filename"`
+		PURL     string `json:"purl"`
+		Result   int    `json:"result"`
+	}, sip string) *Media {
+		headers := map[string]string{
+			"Referer":    "https://y.qq.com/",
+			"User-Agent": UserAgent,
 		}
-		if strings.HasPrefix(purl, "RS02") || strings.HasPrefix(purl, "O4M") {
-			sawTrial = true
-			continue
+		for _, info := range infos {
+			purl := strings.TrimSpace(info.PURL)
+			if purl == "" {
+				continue
+			}
+			if strings.HasPrefix(purl, "RS02") || strings.HasPrefix(purl, "O4M") {
+				sawTrial = true
+				continue
+			}
+			streamURL := sip + strings.TrimPrefix(purl, "/")
+			if err := probeQQStream(ctx, streamURL, headers); err != nil {
+				continue
+			}
+			return &Media{
+				File:    streamURL,
+				Headers: headers,
+			}
 		}
-		streamURL := baseSIP + strings.TrimPrefix(purl, "/")
-		return &Media{
-			File: streamURL,
-			Headers: map[string]string{
-				"Referer":    "https://y.qq.com/",
-				"User-Agent": UserAgent,
+		return nil
+	}
+	if m := tryInfos(res.Req0.Data.MidURLInfo, baseSIP); m != nil {
+		return m, nil
+	}
+	// Fallback: omit explicit filename so QQ Music resolves tracks whose
+	// media_mid differs from songmid.
+	autoPayload := map[string]any{
+		"req_0": map[string]any{
+			"module": "vkey.GetVkeyServer",
+			"method": "CgiGetVkey",
+			"param": map[string]any{
+				"guid":      "1429839143",
+				"songmid":   []string{songMID},
+				"songtype":  []int{0},
+				"uin":       uin,
+				"loginflag": 1,
+				"platform":  "20",
 			},
-		}, nil
+		},
+		"comm": map[string]any{
+			"uin":    uinNum,
+			"format": "json",
+			"ct":     24,
+			"cv":     0,
+		},
+	}
+	if autoBody, err := json.Marshal(autoPayload); err == nil {
+		var autoRes struct {
+			Req0 struct {
+				Code int `json:"code"`
+				Data struct {
+					SIP        []string `json:"sip"`
+					MidURLInfo []struct {
+						SongMID  string `json:"songmid"`
+						Filename string `json:"filename"`
+						PURL     string `json:"purl"`
+						Result   int    `json:"result"`
+					} `json:"midurlinfo"`
+				} `json:"data"`
+			} `json:"req_0"`
+		}
+		if qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, autoBody, &autoRes) == nil && autoRes.Req0.Code == 0 {
+			autoSIP := baseSIP
+			for _, s := range autoRes.Req0.Data.SIP {
+				s = strings.TrimSpace(s)
+				if strings.HasPrefix(s, "https://") {
+					autoSIP = s
+					break
+				}
+			}
+			if !strings.HasSuffix(autoSIP, "/") {
+				autoSIP += "/"
+			}
+			if m := tryInfos(autoRes.Req0.Data.MidURLInfo, autoSIP); m != nil {
+				return m, nil
+			}
+		}
 	}
 	if sawTrial {
 		return nil, ErrQQTrialOnly
 	}
 	return nil, ErrQQUnavailable
+}
+
+// probeQQStream verifies a direct audio URL actually serves audio bytes rather
+// than a 403/404 or HTML error page that would trigger MEDIA_ELEMENT_ERROR in
+// WebView2 and skip fallback.
+var probeQQStream = ProbeAudioStream
+
+// ProbeAudioStream sends a minimal 2-byte Range GET to verify that rawURL
+// serves playable audio rather than a 403/404, HTML page, or empty response.
+func ProbeAudioStream(ctx context.Context, rawURL string, headers map[string]string) error {
+	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Range", "bytes=0-1")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("audio stream HTTP %d", res.StatusCode)
+	}
+	ct := strings.ToLower(strings.TrimSpace(res.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "html") || strings.Contains(ct, "xml") {
+		return fmt.Errorf("audio stream non-audio content-type %q", ct)
+	}
+	var buf [1]byte
+	if n, err := res.Body.Read(buf[:]); n == 0 && err != nil {
+		return fmt.Errorf("audio stream empty body: %w", err)
+	}
+	return nil
 }
 
 // QQMusicLyricsByMID fetches timed/plain lyrics and optional Chinese translation

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -706,11 +707,16 @@ func (a *app) resolveNetEasePlayback(ctx context.Context, tr spotify.Track) (*sp
 	cookie := a.neteasePlaybackCookie()
 	media, neErr := fetchNetEaseSongMedia(ctx, cookie, id)
 	if neErr == nil && media != nil {
-		if media.Duration <= 0 {
-			media.Duration = tr.Length()
+		if err := probeExternalMedia(ctx, media); err != nil {
+			log.Printf("网易云: %q (%s) direct stream unusable (%v), falling back", tr.Name, tr.ID, err)
+			media, neErr = nil, spotify.ErrNetEaseUnavailable
+		} else {
+			if media.Duration <= 0 {
+				media.Duration = tr.Length()
+			}
+			a.setExternalResolvedSource(tr.ID, "网易云")
+			return media, nil
 		}
-		a.setExternalResolvedSource(tr.ID, "网易云")
-		return media, nil
 	}
 	if neErr == nil {
 		neErr = spotify.ErrNetEaseUnavailable

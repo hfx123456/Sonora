@@ -23,10 +23,16 @@ func TestQQDirectImportAndPlaybackFallback(t *testing.T) {
 	prevSongMedia := fetchQQSongMedia
 	prevSearch := searchSpotifyForQQ
 	prevResolve := resolveSpotifyForQQ
+	prevProbe := probeExternalMedia
+	prevNESearch := searchNetEaseForQQ
+	probeExternalMedia = func(context.Context, *spotify.Media) error { return nil }
+	searchNetEaseForQQ = func(spotify.Track) []int64 { return nil }
 	defer func() {
 		fetchQQSongMedia = prevSongMedia
 		searchSpotifyForQQ = prevSearch
 		resolveSpotifyForQQ = prevResolve
+		probeExternalMedia = prevProbe
+		searchNetEaseForQQ = prevNESearch
 		spotify.SetLocalTracks(nil)
 	}()
 
