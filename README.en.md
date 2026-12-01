@@ -8,7 +8,7 @@ English | **[简体中文](README.md)**
 
 <p align="center">
   Native multi-source desktop music player built with <b>Go + MyGo</b> (based on <a href="https://github.com/margbug01/MySpotify">MySpotify</a>)<br>
-  <b>Spotify + Direct NetEase Playlists + 6 Cloud Drives + Multi-Source Hybrid Playlists · Smart Cross-Source Dedup · Word-by-Word Bilingual Lyrics · Dynamic Island · Apple Music Mini Player · Windows &amp; macOS</b>
+  <b>Spotify + Direct NetEase &amp; QQ Music Playlists + 6 Cloud Drives + 5-Source Hybrid Playlists · Smart Cross-Source Dedup &amp; Multi-Tier Fallback · Word-by-Word Bilingual Lyrics · Dynamic Island · Apple Music Mini Player · Windows &amp; macOS</b>
 </p>
 
 <p align="center">
@@ -93,7 +93,7 @@ Store your personal audio library in your own cloud drive and stream seamlessly 
 
 ## 5. Apple Music-Style Mini Player, 6 Synced Progress Effects & Launch Animation
 
-- **One-Click Main Window ↔ Mini Mode**: Click the native-styled **Switch to Mini Mode** button in the top-right title bar (aligned seamlessly beside minimize/maximize/close on Windows, and in Now Playing) to hide the main window and enter the floating Mini Player; click `⤢` (or the cover) to jump straight back to the main window. Right-click or use Settings to switch between **Compact Bar** (`360 × 56`, strictly concentric `16px` corners and inset soft specular rim, minimal centered title & animated progress at rest, crossfading in-place to full transport controls on hover) and **Seamless Gradient-Melt Cover Card** (`232 × 324`, full-bleed rounded artwork smoothly feathered via Oklab gradient into the control deck with zero hard seam, draggable anywhere, plus Like heart and transport). Automatically syncs with the app's Light/Dark appearance and remembers its desktop position.
+- **One-Click Main Window ↔ Mini Mode**: Click the compact rounded **Switch to Mini Mode** button in the top-right title bar (and in Now Playing) to hide the main window and enter the floating Mini Player; click `⤢` to jump straight back to the main window. Right-click or use Settings to switch between **Compact Bar** (`360 × 56`, strictly concentric `16px` corners and inset soft specular rim, unobstructed cover at rest with click-to-like on hover, crossfading in-place to transport controls plus a `⋯` menu to add the current track directly to Spotify or Hybrid playlists) and **Seamless Gradient-Melt Cover Card** (`232 × 324`, full-bleed rounded artwork smoothly feathered via Oklab gradient into the control deck with zero hard seam, draggable anywhere, plus Like heart, `⋯` playlist menu, and transport). Right-clicking anywhere on the Mini Player also exposes the Add to Playlist submenus. Automatically syncs with the app's Light/Dark appearance and remembers its desktop position.
 - **6 Synchronized Progress Bar Effects**: Click the ✨ **Progress Style** button in the bottom player bar, right-click the progress bar or Mini Player, or open **Settings → Appearance → Progress Style** to switch live across the **main player bar, Now Playing, Stage, and Mini Player** (with vibrant fallback palettes so monochrome covers never turn muddy grey):
   - **Shimmer Aurora** (default): Smooth dual-tone gradient rail with a soft drifting light sweep;
   - **Mini Waveform**: Micro equalizer waveform bars whose playhead bars bounce live with the music;
@@ -114,20 +114,20 @@ Store your personal audio library in your own cloud drive and stream seamlessly 
 
 ---
 
-## 6. Direct NetEase Playlists, Multi-Source Hybrid Playlists & Smart Deduplication
+## 6. Direct NetEase & QQ Music Playlists, 5-Source Hybrid Playlists & Multi-Tier Fallback
 
-Bring **Spotify, NetEase Cloud Music, local lossless files, and 6 cloud drives** together into one unified library—usable even without a Spotify account:
+Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 cloud drives** together into one unified library—usable even without a Spotify account:
 
-- **Dedicated NetEase Playlists Section & Dual-Account Settings**:
-  - Clean collapsible sidebar sections: **Pinned Playlists → Spotify Playlists → NetEase Playlists → Hybrid Playlists → Saved**, all supporting list/grid views and pinning.
-  - Manage **Spotify (Primary)** and **NetEase Cloud Music (Secondary)** side by side in **Settings → Account** with unified circular avatars, badges, playlist sync count, and OS-keystore encrypted cookies.
-  - Paste any public NetEase playlist link, `163cn.tv` short URL, or numeric ID to add it directly without signing in (automatically fetching full track lists past 1,000+ songs).
-- **NetEase-First Playback with Automatic Local & Spotify Fallback**:
-  - NetEase tracks stream directly via NetEase's playback API by default (up to 320 kbps with your optional cookie) and fetch exact synced/bilingual lyrics by NetEase song ID.
-  - When a NetEase track is unavailable or restricted to a 30-second trial preview, Sonora seamlessly falls back to your local/cloud library or Spotify full version and caches the mapping. Hovering the bottom player cover reveals a **Source** row inside the Credits popover showing the active playback source (e.g., `Spotify`, `NetEase`, `NetEase (Switched to Spotify)`, `Local`, or cloud drive name).
-- **4-Source Hybrid Playlists & Priority Deduplication (`Spotify > Local/Cloud > NetEase`)**:
-  - Import whole Spotify, NetEase, local, or cloud playlists into local Hybrid Playlists with one-click order shuffling and shuffled playback by default.
-  - Cross-source duplicate detection (Simplified/Traditional Chinese normalization, title folding, and sorted artist matching) automatically skips duplicates during both playlist import and shuffled playback, always keeping the highest-priority source (**Spotify > Local/Cloud > NetEase**).
+- **Dedicated NetEase & QQ Music Sections & Unified Multi-Account Settings**:
+  - Clean collapsible sidebar sections: **Pinned Playlists → Spotify Playlists → NetEase Playlists → QQ Music Playlists → Hybrid Playlists → Saved**, all supporting list/grid views, pinning, and non-destructive hide/restore.
+  - Manage **Spotify (Primary)**, **NetEase Cloud Music**, and **QQ Music** (built-in QQ/WeChat QR login) side by side in **Settings → Account** with unified circular avatars, playlist sync counts, OS-keystore encrypted cookies, and clean WebView cookie clearing on sign-out.
+  - Paste any public NetEase (`163cn.tv`) or QQ Music (`y.qq.com`) playlist link, short URL, or numeric ID to add it directly without signing in (automatically fetching full track lists past 1,000+ songs).
+- **Direct-First Playback with Stream Probing & Multi-Tier Cross-Provider Fallback**:
+  - NetEase and QQ Music tracks stream directly via their own APIs by default and fetch exact synced/bilingual lyrics by song ID / `songmid`. Before playback, Sonora probes direct stream availability (`Range: bytes=0-1`) across quality tiers (`M800` → `M500` → `C400` + automatic `media_mid`) and backup CDN (`SIP`) nodes to prevent 403/404/503 skips.
+  - When a track is unavailable, VIP-locked, or restricted to a 30-second trial preview, Sonora seamlessly falls back through **Local/Cloud Library → Spotify Full Track → Cross-Provider NetEase** (with Latin diacritic folding, Simplified/Traditional/Japanese Shinjitai normalization, localized CJK artist matching, bidirectional bilingual parens, `Full Ver.` support, and 429 throttle cooldown protection). Hovering the bottom player cover reveals a **Source** row inside the Credits popover showing the active playback source (e.g., `Spotify`, `NetEase`, `QQ Music (Switched to Spotify)`, `QQ Music (Switched to NetEase)`, `Local`, or cloud drive name).
+- **5-Source Hybrid Playlists & Priority Deduplication (`Spotify > Local/Cloud > NetEase > QQ Music`)**:
+  - Import whole Spotify, NetEase, QQ Music, local, or cloud playlists into local Hybrid Playlists with one-click order shuffling, shuffled playback by default, and atomic rollback on disk write errors.
+  - Cross-source duplicate detection automatically skips duplicates during both playlist import and shuffled playback, always keeping the highest-priority source (**Spotify > Local/Cloud > NetEase > QQ Music**).
 - **Per-Track Lyrics Timing Offset**:
   - Fine-tune lyrics timing in `±0.2s` steps (with one-click reset) persisted independently per `(track, lyrics source)` across desktop lyrics, Dynamic Island, side panel, Now Playing, and Stage.
 
@@ -150,8 +150,8 @@ Bring **Spotify, NetEase Cloud Music, local lossless files, and 6 cloud drives**
 ## Install, Isolation & Build
 
 1. Download from **[Sonora Releases](https://github.com/hfx123456/Sonora/releases/latest)**:
-   - **Windows**: Run `sonora-setup-1.1.0-amd64.exe` for one-click install (handles shortcuts & WebView2), or extract `Sonora-1.1.0-windows-amd64.zip`.
-   - **macOS**: Download `sonora-1.1.0.dmg` (Apple Silicon & Intel) and drag Sonora to Applications (for the first launch of an unnotarized build, right-click → Open or allow it in Privacy & Security).
+   - **Windows**: Run `sonora-setup-1.2.3-amd64.exe` for one-click install (handles shortcuts & WebView2), or extract `Sonora-1.2.3-windows-amd64.zip`.
+   - **macOS**: Download `sonora-1.2.3.dmg` (Apple Silicon & Intel) and drag Sonora to Applications (for the first launch of an unnotarized build, right-click → Open or allow it in Privacy & Security).
    Pure Go native binary (~20 MB) with built-in multi-source lyrics—no `.NET` runtime or extra setup needed.
 2. **Isolated from upstream MySpotify**: Uses its own single-instance lock, icon, identifier (`dev.hfx123456.sonora`), and directories (`%APPDATA%\Sonora` / `%LOCALAPPDATA%\Sonora`), migrating existing settings on first launch without altering the legacy folder.
 
