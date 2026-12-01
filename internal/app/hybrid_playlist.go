@@ -270,10 +270,28 @@ func (a *app) hybridEntryIndex(id string) int {
 	return slices.IndexFunc(a.hybridStore.entries, func(e hybridPlaylistEntry) bool { return e.ID == id })
 }
 
-func (a *app) saveHybridStore() {
+func cloneHybridEntries(entries []hybridPlaylistEntry) []hybridPlaylistEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	cp := make([]hybridPlaylistEntry, len(entries))
+	for i, e := range entries {
+		e.Tracks = slices.Clone(e.Tracks)
+		cp[i] = e
+	}
+	return cp
+}
+
+func (a *app) commitHybridStore(prev []hybridPlaylistEntry) bool {
 	if err := a.hybridStore.save(); err != nil {
 		log.Printf("hybrid playlists: %v", err)
+		a.hybridStore.entries = prev
+		a.refreshHybridPlaylists()
+		a.toast = "保存混合歌单失败，请检查磁盘权限"
+		return false
 	}
+	a.refreshHybridPlaylists()
+	return true
 }
 
 func (a *app) newHybridPlaylist(tr *spotify.Track) {
@@ -313,9 +331,11 @@ func (a *app) createHybridPlaylist(name string, add *spotify.Track) *spotify.Pla
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	a.hybridStore.entries = slices.Insert(a.hybridStore.entries, 0, entry)
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
+	if !a.commitHybridStore(prev) {
+		return nil
+	}
 	a.expandSidebarSection(sidebarSectionHybrid)
 	a.open(route{page: pagePlaylist, playlist: entry.ID})
 	if add != nil {
@@ -332,10 +352,10 @@ func (a *app) renameHybridPlaylist(id, name string) {
 	if i < 0 || name == "" || a.hybridStore.entries[i].Name == name {
 		return
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	a.hybridStore.entries[i].Name = name
 	a.hybridStore.entries[i].UpdatedAt = time.Now().Unix()
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
+	a.commitHybridStore(prev)
 }
 
 func (a *app) deleteHybridPlaylist(id string) {
@@ -343,7 +363,11 @@ func (a *app) deleteHybridPlaylist(id string) {
 	if i < 0 {
 		return
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	a.hybridStore.entries = slices.Delete(a.hybridStore.entries, i, i+1)
+	if !a.commitHybridStore(prev) {
+		return
+	}
 	delete(a.playlists, id)
 	a.unpinPlaylist(id)
 	gone := func(r route) bool { return r.page == pagePlaylist && r.playlist == id }
@@ -356,8 +380,6 @@ func (a *app) deleteHybridPlaylist(id string) {
 		}
 		a.showAgain(r)
 	}
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
 	a.toast = "已删除混合歌单"
 }
 
@@ -384,11 +406,13 @@ func (a *app) addToHybrid(pid string, tr *spotify.Track) {
 					snap.LocalError = ""
 					snap.Unplayable = false
 				}
+				prev := cloneHybridEntries(a.hybridStore.entries)
 				now := time.Now().Unix()
 				entry.Tracks[idx].Track = snap
 				entry.UpdatedAt = now
-				a.refreshHybridPlaylists()
-				a.saveHybridStore()
+				if !a.commitHybridStore(prev) {
+					return
+				}
 				a.toast = "已替换为更高优先级音源"
 				return
 			}
@@ -404,11 +428,13 @@ func (a *app) addToHybrid(pid string, tr *spotify.Track) {
 		snap.LocalError = ""
 		snap.Unplayable = false
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	now := time.Now().Unix()
 	entry.Tracks = append(entry.Tracks, hybridTrackRecord{UID: uid, AddedAt: now, Track: snap})
 	entry.UpdatedAt = now
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
+	if !a.commitHybridStore(prev) {
+		return
+	}
 	a.toast = "已添加到混合歌单"
 }
 
@@ -425,10 +451,12 @@ func (a *app) removeFromHybrid(pid, uid string) {
 	if ti < 0 {
 		return
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	entry.Tracks = slices.Delete(slices.Clone(entry.Tracks), ti, ti+1)
 	entry.UpdatedAt = time.Now().Unix()
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
+	if !a.commitHybridStore(prev) {
+		return
+	}
 	a.toast = "已从混合歌单移除"
 }
 
@@ -446,12 +474,12 @@ func (a *app) moveHybridTrack(pid, uid string, delta int) {
 	if ti < 0 || tj < 0 || tj >= len(entry.Tracks) {
 		return
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	next := slices.Clone(entry.Tracks)
 	next[ti], next[tj] = next[tj], next[ti]
 	entry.Tracks = next
 	entry.UpdatedAt = time.Now().Unix()
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
+	a.commitHybridStore(prev)
 }
 
 func (a *app) hybridTrackPosition(pid, uid string) (index, total int) {
@@ -503,6 +531,7 @@ func (a *app) addManyToHybrid(pid string, tracks []spotify.Track) (added, skippe
 	if i < 0 {
 		return 0, 0
 	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	entry := &a.hybridStore.entries[i]
 	seen := make(map[string]bool, len(entry.Tracks)+len(tracks))
 	keyIndex := make(map[string]int, len(entry.Tracks)+len(tracks))
@@ -558,8 +587,9 @@ func (a *app) addManyToHybrid(pid string, tracks []spotify.Track) (added, skippe
 	}
 	if added > 0 || upgraded > 0 {
 		entry.UpdatedAt = now
-		a.refreshHybridPlaylists()
-		a.saveHybridStore()
+		if !a.commitHybridStore(prev) {
+			return 0, skipped
+		}
 	}
 	switch {
 	case added == 0 && upgraded > 0 && skipped > 0:
@@ -614,13 +644,15 @@ func (a *app) shuffleHybridPlaylist(pid string) {
 		}
 		return true
 	})
+	prev := cloneHybridEntries(a.hybridStore.entries)
 	entry.Tracks = next
 	entry.UpdatedAt = time.Now().Unix()
+	if !a.commitHybridStore(prev) {
+		return
+	}
 	if a.playlistSorts != nil && a.playlistSorts[pid] != playlistOriginal {
 		a.playlistSorts[pid] = playlistOriginal
 	}
-	a.refreshHybridPlaylists()
-	a.saveHybridStore()
 	a.toast = "已打乱混合歌单顺序"
 }
 

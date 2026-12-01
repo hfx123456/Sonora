@@ -143,3 +143,39 @@ func TestQQSongMediaDirectTrialAndUnavailable(t *testing.T) {
 		t.Fatalf("vip track err = %v, want ErrQQUnavailable", err)
 	}
 }
+
+// QQSongMedia must try backup SIP CDN nodes when the primary node returns 503.
+func TestQQSongMediaFallsBackToBackupSIPNode(t *testing.T) {
+	var primaryHits, backupHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"req_0":{"code":0,"data":{"sip":["https://bad-node.qq.test/","https://good-node.qq.test/"],"midurlinfo":[{"songmid":"00node","purl":"M50000node.mp3?vkey=ok","result":0}]}}}`))
+	}))
+	defer srv.Close()
+
+	prevU := qqMusicUBase
+	prevProbe := probeQQStream
+	qqMusicUBase = srv.URL
+	probeQQStream = func(ctx context.Context, rawURL string, headers map[string]string) error {
+		if strings.HasPrefix(rawURL, "https://bad-node.qq.test/") {
+			primaryHits++
+			return ErrQQUnavailable
+		}
+		if strings.HasPrefix(rawURL, "https://good-node.qq.test/") {
+			backupHits++
+			return nil
+		}
+		return ErrQQUnavailable
+	}
+	defer func() {
+		qqMusicUBase = prevU
+		probeQQStream = prevProbe
+	}()
+
+	m, err := QQSongMedia(context.Background(), "", "", "00node")
+	if err != nil || m == nil || !strings.HasPrefix(m.File, "https://good-node.qq.test/") {
+		t.Fatalf("expected backup SIP node, got (%+v, %v)", m, err)
+	}
+	if primaryHits != 1 || backupHits != 1 {
+		t.Fatalf("hits = (primary:%d, backup:%d), want (1, 1)", primaryHits, backupHits)
+	}
+}

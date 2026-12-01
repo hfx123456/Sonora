@@ -728,26 +728,37 @@ func QQSongMedia(ctx context.Context, cookie, uin, songMID string) (*Media, erro
 	if res.Req0.Code != 0 {
 		return nil, ErrQQUnavailable
 	}
-	baseSIP := ""
-	for _, s := range res.Req0.Data.SIP {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
+	collectSIPs := func(raw []string, fallback []string) []string {
+		var httpsList, httpList []string
+		seen := map[string]bool{}
+		for _, s := range raw {
+			s = strings.TrimSpace(s)
+			if s == "" {
+				continue
+			}
+			if !strings.HasSuffix(s, "/") {
+				s += "/"
+			}
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			if strings.HasPrefix(s, "https://") {
+				httpsList = append(httpsList, s)
+			} else {
+				httpList = append(httpList, s)
+			}
 		}
-		if strings.HasPrefix(s, "https://") {
-			baseSIP = s
-			break
+		out := append(httpsList, httpList...)
+		if len(out) > 0 {
+			return out
 		}
-		if baseSIP == "" {
-			baseSIP = s
+		if len(fallback) > 0 {
+			return fallback
 		}
+		return []string{"https://isure.stream.qqmusic.qq.com/"}
 	}
-	if baseSIP == "" {
-		baseSIP = "https://isure.stream.qqmusic.qq.com/"
-	}
-	if !strings.HasSuffix(baseSIP, "/") {
-		baseSIP += "/"
-	}
+	sips := collectSIPs(res.Req0.Data.SIP, nil)
 
 	sawTrial := false
 	tryInfos := func(infos []struct {
@@ -755,7 +766,7 @@ func QQSongMedia(ctx context.Context, cookie, uin, songMID string) (*Media, erro
 		Filename string `json:"filename"`
 		PURL     string `json:"purl"`
 		Result   int    `json:"result"`
-	}, sip string) *Media {
+	}, hosts []string) *Media {
 		headers := map[string]string{
 			"Referer":    "https://y.qq.com/",
 			"User-Agent": UserAgent,
@@ -769,18 +780,21 @@ func QQSongMedia(ctx context.Context, cookie, uin, songMID string) (*Media, erro
 				sawTrial = true
 				continue
 			}
-			streamURL := sip + strings.TrimPrefix(purl, "/")
-			if err := probeQQStream(ctx, streamURL, headers); err != nil {
-				continue
-			}
-			return &Media{
-				File:    streamURL,
-				Headers: headers,
+			rel := strings.TrimPrefix(purl, "/")
+			for _, sip := range hosts {
+				streamURL := sip + rel
+				if err := probeQQStream(ctx, streamURL, headers); err != nil {
+					continue
+				}
+				return &Media{
+					File:    streamURL,
+					Headers: headers,
+				}
 			}
 		}
 		return nil
 	}
-	if m := tryInfos(res.Req0.Data.MidURLInfo, baseSIP); m != nil {
+	if m := tryInfos(res.Req0.Data.MidURLInfo, sips); m != nil {
 		return m, nil
 	}
 	// Fallback: omit explicit filename so QQ Music resolves tracks whose
@@ -821,18 +835,8 @@ func QQSongMedia(ctx context.Context, cookie, uin, songMID string) (*Media, erro
 			} `json:"req_0"`
 		}
 		if qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, autoBody, &autoRes) == nil && autoRes.Req0.Code == 0 {
-			autoSIP := baseSIP
-			for _, s := range autoRes.Req0.Data.SIP {
-				s = strings.TrimSpace(s)
-				if strings.HasPrefix(s, "https://") {
-					autoSIP = s
-					break
-				}
-			}
-			if !strings.HasSuffix(autoSIP, "/") {
-				autoSIP += "/"
-			}
-			if m := tryInfos(autoRes.Req0.Data.MidURLInfo, autoSIP); m != nil {
+			autoSIPs := collectSIPs(autoRes.Req0.Data.SIP, sips)
+			if m := tryInfos(autoRes.Req0.Data.MidURLInfo, autoSIPs); m != nil {
 				return m, nil
 			}
 		}

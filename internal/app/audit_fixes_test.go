@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"vinyl/internal/spotify"
 )
@@ -252,5 +255,120 @@ func TestQQUnusableDirectStreamFallsBackToSpotifyAndNetEase(t *testing.T) {
 	}
 	if got := a.trackSourceDisplay(&tr); got != "QQ 音乐（已切换 网易云）" {
 		t.Fatalf("source display = %q, want QQ 音乐（已切换 网易云）", got)
+	}
+}
+
+// addToHybrid must roll back memory state and show an error toast when saving the hybrid store fails.
+func TestAddToHybridWriteFailureRollsBackAndShowsError(t *testing.T) {
+	a := newTestApp()
+	// Create a directory at the store file path so atomic rename/write fails on all platforms.
+	badPath := filepath.Join(t.TempDir(), "hybrid-as-dir")
+	if err := os.MkdirAll(badPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pid := spotify.HybridPlaylistPrefix + "test1"
+	a.hybridStore = hybridPlaylistStore{
+		path: badPath,
+		entries: []hybridPlaylistEntry{{
+			ID:   pid,
+			Name: "Test Hybrid",
+		}},
+	}
+	a.refreshHybridPlaylists()
+
+	a.addToHybrid(pid, &spotify.Track{ID: "sp-1", Name: "Song 1"})
+	if len(a.hybridStore.entries[0].Tracks) != 0 {
+		t.Fatalf("failed save left %d tracks in hybridStore", len(a.hybridStore.entries[0].Tracks))
+	}
+	if pl := a.playlists[pid]; pl != nil && len(pl.Tracks) != 0 {
+		t.Fatalf("failed save left %d tracks in rendered playlist", len(pl.Tracks))
+	}
+	if a.toast == "已添加到混合歌单" || a.toast == "" {
+		t.Fatalf("expected error toast on write failure, got %q", a.toast)
+	}
+}
+
+// receivePlaylist for LikedURI must preserve newly liked tracks when a stale background refresh finishes.
+func TestLikedRefreshPreservesPendingLikeInPlaylist(t *testing.T) {
+	prevLike := likeSong
+	likeDone := make(chan struct{}, 1)
+	likeSong = func(string, bool) error {
+		likeDone <- struct{}{}
+		return nil
+	}
+	defer func() { likeSong = prevLike }()
+
+	a := newTestApp()
+	a.profile = &spotify.Profile{UserID: "u1"}
+	a.playlists[spotify.LikedURI] = &spotify.Playlist{
+		ID:         spotify.LikedURI,
+		Name:       "我喜欢的音乐",
+		TrackCount: 1,
+		Tracks:     []spotify.Track{{ID: "old", Name: "Old"}},
+	}
+
+	askedBeforeLike := time.Now().Add(-2 * time.Second)
+	a.toggleLike(&spotify.Track{ID: "fresh", Name: "Fresh"})
+	<-likeDone
+
+	// Stale background refresh that started before toggleLike returns without "fresh".
+	stale := &spotify.Playlist{
+		ID:         spotify.LikedURI,
+		Name:       "我喜欢的音乐",
+		TrackCount: 1,
+		Tracks:     []spotify.Track{{ID: "old", Name: "Old"}},
+	}
+	a.receivePlaylist(spotify.LikedURI, stale, nil, false, askedBeforeLike)
+
+	if !a.liked["fresh"] {
+		t.Fatal("heart for fresh track was lost")
+	}
+	pl := a.playlists[spotify.LikedURI]
+	if pl == nil || len(pl.Tracks) != 2 || pl.Tracks[0].ID != "fresh" {
+		t.Fatalf("stale refresh dropped newly liked song from playlist: %+v", pl)
+	}
+}
+
+// Mini player track menu must act on the song playing when the menu opened even if playback advances, and closing without choosing must release hover controls when the pointer leaves.
+func TestMiniMenuSnapshotsTrackAndReleasesHoverOnDismiss(t *testing.T) {
+	prevCopy := copyText
+	var copied string
+	copyText = func(s string) error { copied = s; return nil }
+	defer func() { copyText = prevCopy }()
+
+	a := newTestApp()
+	a.settings.MiniStyle = miniStyleBar
+	a.pl.Cue([]spotify.Track{
+		{ID: "tA", Name: "Song A", Artists: []spotify.Artist{{Name: "Artist A"}}},
+		{ID: "tB", Name: "Song B", Artists: []spotify.Artist{{Name: "Artist B"}}},
+	})
+
+	tester := ui.NewTester(a.miniView, miniBarW+miniShadowPad*2, miniBarH+miniShadowPad*2)
+	// Hover compact bar to reveal transport controls and open "更多" while Song A is playing.
+	tester.Move(float32(miniShadowPad+miniBarW/2), float32(miniShadowPad+miniBarH/2))
+	tester.Advance(250 * time.Millisecond)
+	if err := tester.Click("更多"); err != nil {
+		t.Fatalf("Click 更多: %v", err)
+	}
+	// Advance playback to Song B while menu is open.
+	a.pl.Next()
+	if err := tester.ChooseMenuItem("复制歌名和歌手"); err != nil {
+		t.Fatalf("ChooseMenuItem: %v", err)
+	}
+	if copied != "Song A - Artist A" {
+		t.Fatalf("copied %q, want Song A - Artist A", copied)
+	}
+
+	// Open "更多" again, dismiss without choosing, then move pointer outside.
+	tester.Move(float32(miniShadowPad+miniBarW/2), float32(miniShadowPad+miniBarH/2))
+	tester.Advance(250 * time.Millisecond)
+	if err := tester.Click("更多"); err != nil {
+		t.Fatalf("Click 更多 (2nd): %v", err)
+	}
+	tester.CloseMenu()
+	tester.Move(1, 1)
+	tester.Advance(250 * time.Millisecond)
+	if a.mini.menuOpen {
+		t.Fatal("mini.menuOpen remained stuck true after closing menu and moving pointer outside")
 	}
 }

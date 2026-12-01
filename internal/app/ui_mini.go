@@ -29,13 +29,15 @@ const (
 )
 
 type miniState struct {
-	win       *mygo.Window
-	style     string
-	placing   bool
-	menuOpen  bool
-	prevHover bool
-	saveTimer *time.Timer
-	scrub     scrubState
+	win        *mygo.Window
+	style      string
+	placing    bool
+	menuOpen   bool
+	menuFrames int
+	menuTrack  *spotify.Track
+	prevHover  bool
+	saveTimer  *time.Timer
+	scrub      scrubState
 }
 
 // titlebarMiniButton renders the top-right window-mode button beside the native
@@ -368,6 +370,7 @@ func (a *app) ensureMiniWindow(bounds mygo.Rectangle, style string) {
 		w.OnBlur(func() {
 			if a.mini.menuOpen {
 				a.mini.menuOpen = false
+				a.mini.menuTrack = nil
 				a.redraw()
 			}
 		})
@@ -528,26 +531,43 @@ func (a *app) miniPlaylistSubmenus(menu *ui.Menu, tr *spotify.Track) bool {
 
 func (a *app) miniTrackMenu(tr *spotify.Track) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		chosen := a.miniPlaylistSubmenus(m, tr)
-		if !tr.Local() && !tr.Episode {
+		target := tr
+		if a.mini.menuOpen && a.mini.menuTrack != nil {
+			target = a.mini.menuTrack
+		}
+		if target == nil {
+			a.mini.menuOpen = false
+			a.mini.menuTrack = nil
+			return
+		}
+		chosen := a.miniPlaylistSubmenus(m, target)
+		if !target.Local() && !target.Episode {
 			m.Separator()
 			label := "喜欢这首歌"
-			if a.liked[libraryID(tr)] {
+			if a.liked[libraryID(target)] {
 				label = "取消喜欢"
 			}
 			if m.Item(label).Chosen() {
 				chosen = true
-				a.toggleLike(tr)
+				a.toggleLike(target)
 			}
 		}
 		m.Separator()
 		if m.Item("复制歌名和歌手").Chosen() {
 			chosen = true
-			copyText(tr.Name + " - " + tr.ArtistNames())
+			copyText(target.Name + " - " + target.ArtistNames())
 		}
-		// Keep the hover transport bar pinned while the native popup menu is open,
-		// and release it once an item is chosen.
-		a.mini.menuOpen = !chosen
+		if chosen {
+			a.mini.menuOpen = false
+			a.mini.menuTrack = nil
+		} else {
+			// Snapshot the track that was playing when the menu opened so an
+			// auto-advance while the menu is open never acts on the next song.
+			cp := *tr
+			a.mini.menuTrack = &cp
+			a.mini.menuOpen = true
+			a.mini.menuFrames = 0
+		}
 	}
 }
 
@@ -715,8 +735,12 @@ func (a *app) miniBarView(c *ui.Context, pal palette) {
 		Shadow(0, 8, 22, -4, shadowCol)
 
 	shellHover := shell.Hovered()
-	if shellHover && !a.mini.prevHover {
-		a.mini.menuOpen = false
+	if a.mini.menuOpen {
+		a.mini.menuFrames++
+		if (shellHover && !a.mini.prevHover) || (!shellHover && a.mini.prevHover && a.mini.menuFrames >= 2) {
+			a.mini.menuOpen = false
+			a.mini.menuTrack = nil
+		}
 	}
 	a.mini.prevHover = shellHover
 	hovered := shellHover || a.mini.menuOpen

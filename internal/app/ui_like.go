@@ -48,8 +48,9 @@ func (a *app) loadLiked(uid string) {
 // liking is a song liked or unliked here, which a list of the liked songs
 // asked for before Spotify took it does not show.
 type liking struct {
-	like bool
-	took time.Time // zero while Spotify is asked
+	like  bool
+	took  time.Time // zero while Spotify is asked
+	track spotify.Track
 }
 
 // likedFrom has the hearts show ids, the liked songs as Spotify listed them
@@ -93,7 +94,7 @@ func (a *app) toggleLike(tr *spotify.Track) {
 	a.setLiked(id, like)
 	likedCopy := *tr
 	a.applyLikedPlaylistChange(&likedCopy, id, like)
-	l := &liking{like: like}
+	l := &liking{like: like, track: likedCopy}
 	if a.liking == nil {
 		a.liking = map[string]*liking{}
 	}

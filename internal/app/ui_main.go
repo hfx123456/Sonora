@@ -905,6 +905,15 @@ func (a *app) receivePlaylist(id string, pl *spotify.Playlist, err error, thenPl
 			ids[i] = t.ID
 		}
 		a.likedFrom(ids, asked)
+		// Re-apply any in-flight or newer local like/unlike changes onto the
+		// refreshed playlist so a stale background fetch never drops a newly
+		// liked song from "我喜欢的音乐".
+		for lid, l := range a.liking {
+			if l.track.ID != "" {
+				tr := l.track
+				a.applyLikedPlaylistChange(&tr, lid, l.like)
+			}
+		}
 	}
 	if thenPlay {
 		a.playPlaylist(pl)
