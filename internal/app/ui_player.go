@@ -473,7 +473,7 @@ func (a *app) playerBar(c *ui.Context) {
 					}
 				})
 				ui.Column(c).Shrink(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, tr.Name).FontSize(13.5).FontWeight(600).SingleLine()
+					a.trackTitleLink(c.Key("title"), tr, 13.5, 600, 0, p.text, p.text)
 					switch {
 					case pl.Loading():
 						ui.Text(c, "正在缓冲…").FontSize(12).TextColor(p.muted).SingleLine()

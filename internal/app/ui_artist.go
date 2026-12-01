@@ -339,6 +339,42 @@ func link(c *ui.Context, text string, size float32, color, hover ui.Color) ui.El
 	return b
 }
 
+// trackTitleLink renders a track's name as a clickable link to its album (or
+// show for podcast episodes) when Album.ID is set, and as plain text otherwise.
+func (a *app) trackTitleLink(c *ui.Context, tr *spotify.Track, size float32, weight int, spacing float32, color, hover ui.Color) ui.Element {
+	if tr.Album.ID == "" {
+		t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).TextColor(color).SingleLine()
+		if spacing != 0 {
+			t.LetterSpacing(spacing)
+		}
+		return t
+	}
+	tip := "前往专辑"
+	if tr.Episode {
+		tip = "前往节目"
+	}
+	if tr.Album.Name != "" {
+		tip += " · " + tr.Album.Name
+	}
+	b := ui.ButtonBase(c).FocusRing(false).Label(tr.Name).Tooltip(tip).Shrink(1).MinWidth(0).Cursor(ui.CursorPointer)
+	h := b.Hovered()
+	b.Children(func() {
+		t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).SingleLine()
+		if spacing != 0 {
+			t.LetterSpacing(spacing)
+		}
+		if h {
+			t.TextColor(hover).Underline()
+		} else {
+			t.TextColor(color)
+		}
+	})
+	if b.Clicked() {
+		a.goTo(route{page: pagePlaylist, playlist: tr.Album.ID})
+	}
+	return b
+}
+
 // artistLinks names artists, each a link to their page. Short of room, the
 // last give way first, the first keeping their names whole, rather than
 // each cut to a letter (H…, …, T…, …).

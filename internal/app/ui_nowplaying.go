@@ -180,7 +180,7 @@ func (a *app) nowPlayingBody(c *ui.Context, tr *spotify.Track, art *artwork, acc
 						if r := pl.Radio(); r != "" {
 							a.radioChip(c, r)
 						}
-						ui.Text(c, tr.Name).FontSize(22).FontWeight(700).LetterSpacing(-0.3).SingleLine()
+						a.trackTitleLink(c.Key("title"), tr, 22, 700, -0.3, white, white)
 						// The album is in the song's menu: here it took the artists' room.
 						a.artistLinks(c.Key("by"), tr.Artists, 15, white.Alpha(0.6), white)
 					})
@@ -322,7 +322,7 @@ func (a *app) mvTransportBar(c *ui.Context, tr *spotify.Track, art *artwork, acc
 					cov.Children(func() { artImage(c, bmp, 8, in) })
 				}
 				ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tr.Name).FontSize(13).FontWeight(600).SingleLine()
+					a.trackTitleLink(c.Key("title"), tr, 13, 600, 0, white, white)
 					a.artistLinks(c.Key("by"), tr.Artists, 11, white.Alpha(0.55), white)
 				})
 				a.likeButton(c.Key("like"), tr, 17, white.Alpha(0.6))

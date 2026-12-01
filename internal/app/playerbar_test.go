@@ -70,3 +70,53 @@ func TestPlayerBarRemovesDuplicateLyricsAndShowsCoverHoverCard(t *testing.T) {
 		t.Fatalf("clicking album cover after queue: nowPlaying=%v npPane=%v want=%v", a.nowPlaying, a.npPane, a.lyricsPaneChosen())
 	}
 }
+
+// Clicking the song title in the player bar or Now Playing jumps to its album.
+func TestClickPlayingTrackTitleOpensAlbum(t *testing.T) {
+	const albumURI = "spotify:album:al1"
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.loadingPl[albumURI] = true // prevent network fetch
+	a.pl.Cue([]spotify.Track{{
+		ID:       "t1",
+		Name:     "悟空",
+		Artists:  []spotify.Artist{{ID: "a1", Name: "古巨基"}},
+		Album:    spotify.Album{ID: albumURI, Name: "游戏基"},
+		Duration: 252000,
+	}})
+
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+
+	// Clicking the song title in the bottom bar opens the album without opening Now Playing.
+	if err := tt.Click("悟空"); err != nil {
+		t.Fatalf("click title in player bar: %v", err)
+	}
+	tt.Frame()
+	if a.nowPlaying {
+		t.Fatal("clicking title in player bar should not open Now Playing")
+	}
+	if a.route != (route{page: pagePlaylist, playlist: albumURI}) {
+		t.Fatalf("after clicking title in player bar: route=%+v want album %q", a.route, albumURI)
+	}
+
+	// Clicking the song title inside Now Playing closes Now Playing and opens the album.
+	a.open(route{page: pageHome})
+	a.nowPlaying = true
+	np := ui.NewTester(a.nowPlayingView, 1200, 800)
+	np.Frame()
+	if err := np.Click("悟空"); err != nil {
+		t.Fatalf("click title in Now Playing: %v", err)
+	}
+	if a.next == nil || *a.next != (route{page: pagePlaylist, playlist: albumURI}) {
+		t.Fatalf("after clicking title in Now Playing: next=%+v want album %q", a.next, albumURI)
+	}
+	a.open(*a.next)
+	a.next = nil
+	if a.nowPlaying {
+		t.Fatal("opening album from Now Playing should close Now Playing")
+	}
+	if a.route != (route{page: pagePlaylist, playlist: albumURI}) {
+		t.Fatalf("after opening album from Now Playing: route=%+v want album %q", a.route, albumURI)
+	}
+}
