@@ -67,6 +67,7 @@ var (
 	// Thinner caption-weight variant matching Windows 11 Segoe Fluent Icons beside minimize/maximize/close.
 	iconMiniCaption    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.6"/><rect x="7.75" y="7.5" width="4.5" height="3.75" rx="0.7" fill="currentColor" stroke="none"/></svg>`))
 	iconSparkles       = strokeIcon(`<path d="m12 3-1.9 5.1L5 10l5.1 1.9L12 17l1.9-5.1L19 10l-5.1-1.9Z"/><path d="M5 3v4"/><path d="M3 5h4"/><path d="M19 17v4"/><path d="M17 19h4"/>`)
+	iconLocate         = strokeIcon(`<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/>`)
 )
 
 var (

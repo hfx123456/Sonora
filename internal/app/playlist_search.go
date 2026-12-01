@@ -65,18 +65,57 @@ func filterPlaylistTracks(tracks []spotify.Track, query string) []spotify.Track 
 	return matches
 }
 
+func findCurrentTrackIndex(tracks []spotify.Track, cur *spotify.Track) int {
+	if cur == nil {
+		return -1
+	}
+	if cur.UID != "" {
+		for i := range tracks {
+			if tracks[i].UID == cur.UID {
+				return i
+			}
+		}
+	}
+	if cur.ID != "" {
+		for i := range tracks {
+			if tracks[i].ID == cur.ID {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func (a *app) playlistSearch(c *ui.Context, playlist *spotify.Playlist) {
 	if a.playlistQueries == nil {
 		a.playlistQueries = map[string]string{}
 	}
 	query := a.playlistQueries[playlist.ID]
 	order := a.playlistSorts[playlist.ID]
+	ordered := a.orderedPlaylistTracks(playlist)
+	visible := ordered
 	matches := 0
 	if query != "" {
-		matches = len(cachedFilterTracks(&a.playlistFilterCache, playlist.ID, a.orderedPlaylistTracks(playlist), query))
+		visible = cachedFilterTracks(&a.playlistFilterCache, playlist.ID, ordered, query)
+		matches = len(visible)
+	}
+	var onLocate func()
+	if cur := a.pl.Current(); cur != nil {
+		if fullIdx := findCurrentTrackIndex(ordered, cur); fullIdx >= 0 {
+			visIdx := findCurrentTrackIndex(visible, cur)
+			onLocate = func() {
+				if visIdx >= 0 {
+					a.trackList.ScrollTo(visIdx+1, ui.Center)
+					return
+				}
+				// Current track is hidden by the active search filter: clear filter and scroll to it.
+				a.playlistQueries[playlist.ID] = ""
+				a.trackList.ScrollTo(fullIdx+1, ui.Center)
+			}
+		}
 	}
 	searchChanged, sortChanged := a.trackSearchRow(c, "playlist-search", "search-capsule", playlist.ID, "clear-playlist-search",
-		&a.playlistSearchBox, &query, "歌单内搜索", "搜索此歌单", matches, &order, "playlist-sort", "歌单排序")
+		&a.playlistSearchBox, &query, "歌单内搜索", "搜索此歌单", matches, &order, "playlist-sort", "歌单排序", onLocate)
 	if searchChanged {
 		a.playlistQueries[playlist.ID] = query
 		a.trackList.ScrollTo(0, ui.Start)
@@ -90,7 +129,7 @@ func (a *app) playlistSearch(c *ui.Context, playlist *spotify.Playlist) {
 	}
 }
 
-func (a *app) trackSearchRow(c *ui.Context, rowKey, capsuleKey, inputKey any, clearKey string, box *ui.Handle, query *string, label, placeholder string, matchCount int, order *playlistSort, sortKey, sortLabel string) (searchChanged, sortChanged bool) {
+func (a *app) trackSearchRow(c *ui.Context, rowKey, capsuleKey, inputKey any, clearKey string, box *ui.Handle, query *string, label, placeholder string, matchCount int, order *playlistSort, sortKey, sortLabel string, onLocate func()) (searchChanged, sortChanged bool) {
 	ui.Row(c.Key(rowKey)).Height(52).AlignItems(ui.Center).Gap(12).Children(func() {
 		field, s := a.searchField(c.Key(capsuleKey), inputKey, clearKey, box, query, label, placeholder)
 		field.Width(300).Shrink(1)
@@ -99,6 +138,22 @@ func (a *app) trackSearchRow(c *ui.Context, rowKey, capsuleKey, inputKey any, cl
 			ui.Text(c, fmt.Sprintf("找到 %d 首", matchCount)).FontSize(12).TextColor(a.pal.muted).SingleLine().Shrink(1)
 		}
 		ui.Box(c).Grow(1)
+		if onLocate != nil {
+			loc := ui.ButtonBase(c.Key("locate-playing")).Height(32).PaddingX(10).Gap(5).AlignItems(ui.Center).Radius(8).
+				Label("定位当前播放").Tooltip("滚动到当前播放歌曲的位置")
+			col := a.pal.muted
+			if loc.Hovered() {
+				loc.Background(a.pal.hover)
+				col = a.pal.accent
+			}
+			loc.Children(func() {
+				ui.Icon(c, iconLocate).Size(13.5, 13.5).TextColor(col)
+				ui.Text(c, "定位当前播放").FontSize(12).FontWeight(500).TextColor(col).SingleLine()
+			})
+			if loc.Clicked() {
+				onLocate()
+			}
+		}
 		b := ui.ButtonBase(c.Key(sortKey)).Height(32).PaddingX(10).Gap(6).AlignItems(ui.Center).Radius(8).
 			Label(sortLabel).Tooltip("更改显示和播放顺序")
 		if b.Hovered() {

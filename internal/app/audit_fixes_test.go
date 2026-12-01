@@ -372,3 +372,41 @@ func TestMiniMenuSnapshotsTrackAndReleasesHoverOnDismiss(t *testing.T) {
 		t.Fatal("mini.menuOpen remained stuck true after closing menu and moving pointer outside")
 	}
 }
+
+// Clicking "定位当前播放" in a playlist must scroll the track list to the currently playing track, clearing an active search filter if needed.
+func TestPlaylistLocatePlayingScrollsToCurrentTrack(t *testing.T) {
+	a := newTestApp()
+	tracks := make([]spotify.Track, 60)
+	for i := range tracks {
+		tracks[i] = spotify.Track{
+			ID:      "sp-" + string(rune('a'+i%26)) + "-" + time.Duration(i).String(),
+			UID:     "u-" + time.Duration(i).String(),
+			Name:    "Track",
+			Artists: []spotify.Artist{{Name: "Artist"}},
+		}
+	}
+	tracks[45].ID = "sp-wukong"
+	tracks[45].UID = "u-wukong"
+	tracks[45].Name = "悟空"
+
+	pid := "spotify:playlist:locate-test"
+	a.playlists[pid] = &spotify.Playlist{ID: pid, Name: "混合歌单", Tracks: tracks}
+	a.route = route{page: pagePlaylist, playlist: pid}
+	a.pl.Cue(tracks)
+	a.pl.PlayQueue(tracks, 45)
+	a.playlistQueries = map[string]string{pid: "no-match-filter"}
+
+	tester := ui.NewTester(a.playlistPage, 1000, 700)
+	if err := tester.Click("定位当前播放"); err != nil {
+		t.Fatalf("Click 定位当前播放: %v", err)
+	}
+	if a.playlistQueries[pid] != "" {
+		t.Fatalf("expected active search filter to clear on locate, got %q", a.playlistQueries[pid])
+	}
+	tester.Advance(16 * time.Millisecond)
+	first, last := a.trackList.Visible()
+	const wantListIdx = 45 + 1 // list index 0 is the playlist header
+	if wantListIdx < first || wantListIdx > last {
+		t.Fatalf("expected track list index %d to be visible after locate, got visible range [%d, %d]", wantListIdx, first, last)
+	}
+}

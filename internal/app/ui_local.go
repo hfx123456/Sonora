@@ -1435,8 +1435,20 @@ func (a *app) cloudSourceForm(c *ui.Context) {
 func (a *app) localSearch(c *ui.Context, tracks []spotify.Track) {
 	query := a.localQuery
 	order := a.localSort
+	var onLocate func()
+	if cur := a.pl.Current(); cur != nil {
+		if visIdx := findCurrentTrackIndex(tracks, cur); visIdx >= 0 {
+			onLocate = func() { a.trackList.ScrollTo(visIdx+1, ui.Center) }
+		} else if fullIdx := findCurrentTrackIndex(a.orderedLocalTracks(), cur); fullIdx >= 0 {
+			onLocate = func() {
+				a.localQuery = ""
+				a.localScope = 0
+				a.trackList.ScrollTo(fullIdx+1, ui.Center)
+			}
+		}
+	}
 	searchChanged, sortChanged := a.trackSearchRow(c, "local-search", "local-search-capsule", "local-filter", "clear-local-search",
-		&a.localSearchBox, &query, "筛选本地音乐", "搜索本地与云盘音乐", len(tracks), &order, "local-sort", "本地音乐排序")
+		&a.localSearchBox, &query, "筛选本地音乐", "搜索本地与云盘音乐", len(tracks), &order, "local-sort", "本地音乐排序", onLocate)
 	if searchChanged {
 		a.localQuery = query
 		a.trackList.ScrollTo(0, ui.Start)
