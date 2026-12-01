@@ -410,3 +410,57 @@ func TestPlaylistLocatePlayingScrollsToCurrentTrack(t *testing.T) {
 		t.Fatalf("expected track list index %d to be visible after locate, got visible range [%d, %d]", wantListIdx, first, last)
 	}
 }
+
+// When Spotify is throttled (429), resolveSpotifyThrottledFallback must fall back to NetEase or QQ Music, probe the stream, and record a Spotify cooldown.
+func TestSpotifyThrottleFallbackSwitchesToNetEaseAndQQ(t *testing.T) {
+	a := newTestApp()
+	prevNESearch := searchNetEaseForSpotify
+	prevNEFetch := fetchNetEaseSongMedia
+	prevQQSearch := searchQQForSpotify
+	prevQQFetch := fetchQQSongMedia
+	prevProbe := probeExternalMedia
+	defer func() {
+		searchNetEaseForSpotify = prevNESearch
+		fetchNetEaseSongMedia = prevNEFetch
+		searchQQForSpotify = prevQQSearch
+		fetchQQSongMedia = prevQQFetch
+		probeExternalMedia = prevProbe
+	}()
+
+	tr := spotify.Track{
+		ID:       "spotify:track:wukong",
+		Name:     "悟空",
+		Artists:  []spotify.Artist{{Name: "古巨基"}},
+		Duration: 252000,
+	}
+	// NetEase candidate returns a dead stream; QQ Music candidate succeeds.
+	searchNetEaseForSpotify = func(spotify.Track) []int64 { return []int64{1001} }
+	fetchNetEaseSongMedia = func(context.Context, string, int64) (*spotify.Media, error) {
+		return &spotify.Media{File: "http://dead.example/ne.mp3", Duration: 252 * time.Second}, nil
+	}
+	searchQQForSpotify = func(context.Context, string, spotify.Track) []string { return []string{"00qqmid"} }
+	fetchQQSongMedia = func(context.Context, string, string, string) (*spotify.Media, error) {
+		return &spotify.Media{File: "http://ok.example/qq.m4a", Duration: 252 * time.Second}, nil
+	}
+	probeExternalMedia = func(_ context.Context, m *spotify.Media) error {
+		if m.File == "http://dead.example/ne.mp3" {
+			return errors.New("403 forbidden")
+		}
+		return nil
+	}
+
+	m, err := a.resolveSpotifyThrottledFallback(context.Background(), tr)
+	if err != nil || m == nil || m.File != "http://ok.example/qq.m4a" {
+		t.Fatalf("expected QQ fallback stream after dead NetEase probe, got (%+v, %v)", m, err)
+	}
+	if got := a.trackSourceDisplay(&tr); got != "Spotify（限流已切换 QQ 音乐）" {
+		t.Fatalf("trackSourceDisplay = %q, want %q", got, "Spotify（限流已切换 QQ 音乐）")
+	}
+	cache := a.externalCache()
+	cache.mu.RLock()
+	cd := cache.spotifyCooldownUntil
+	cache.mu.RUnlock()
+	if !cd.After(time.Now()) {
+		t.Fatal("expected spotifyCooldownUntil to be set after Spotify throttle fallback")
+	}
+}

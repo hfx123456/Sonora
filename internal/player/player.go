@@ -102,6 +102,10 @@ type Player struct {
 	// QQ Music's audio API first, and falling back to local/cloud or Spotify
 	// when the track is unavailable or trial-only on QQ Music.
 	ResolveQQMusic func(ctx context.Context, t spotify.Track) (*spotify.Media, error)
+	// ResolveSpotifyFallback, if set, resolves an alternative audio stream
+	// (local/cloud, NetEase, or QQ Music) when Spotify playback is rate-limited
+	// with HTTP 429 at media resolution or Widevine license/certificate time.
+	ResolveSpotifyFallback func(ctx context.Context, t spotify.Track) (*spotify.Media, error)
 	smartGen     int
 	smartFeeding bool
 	smartAdded   map[string]bool
@@ -137,8 +141,9 @@ type Player struct {
 
 	// Spotify turned the track away for asking too often: it loads again
 	// once the wait is over, if it is to play then.
-	waiting        bool
-	throttles      int // the times in a row, to wait longer each
+	waiting          bool
+	throttles        int // the times in a row, to wait longer each
+	fallbackTriedGen int // gen for which ResolveSpotifyFallback was already attempted
 	offline        int // the times in a row the network was down, likewise
 	flaky          int // the times this track failed on the network, Spotify answering
 	networkRetries int // reloads at position after a temporary certificate error
@@ -518,9 +523,61 @@ func pageNetFault(msg string, licence int) bool {
 		strings.HasPrefix(msg, "keySystemError ") && (licence == 0 || licence >= 500)
 }
 
-// throttled waits as Spotify asked, wait, or longer each time if it did not
-// say, then loads the track again from where it was.
+// throttled tries an alternative audio source if configured when Spotify
+// rate-limits playback, otherwise waits as Spotify asked, wait, or longer each
+// time if it did not say, then loads the track again from where it was.
 func (p *Player) throttled(wait time.Duration) {
+	if t := p.Current(); t != nil && p.ResolveSpotifyFallback != nil && p.playing && !t.Episode && p.fallbackTriedGen != p.gen {
+		p.fallbackTriedGen = p.gen
+		gen := p.gen
+		from := p.Position()
+		track := *t
+		resolveFallback := p.ResolveSpotifyFallback
+		p.stop()
+		p.pending, p.loading, p.waiting = from, true, false
+		p.err = "Spotify 限流，正在切换备用音源…"
+		p.sync()
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			m, err := resolveFallback(ctx, track)
+			p.post(func() {
+				if gen != p.gen {
+					return
+				}
+				p.loading = false
+				if err == nil && m != nil {
+					if m.LocalPath == "" && p.Web == nil && p.NewWeb != nil {
+						var webErr error
+						p.Web, webErr = p.NewWeb()
+						if webErr != nil {
+							log.Printf("player: throttle fallback web init: %v", webErr)
+							p.throttledWait(wait)
+							return
+						}
+					}
+					if m.LocalPath == "" && p.Web == nil {
+						p.throttledWait(wait)
+						return
+					}
+					p.throttles = 0
+					p.offline = 0
+					p.err = ""
+					p.media = m
+					p.mediaBitrate, p.mediaFormat, p.mediaFileID = m.Bitrate, m.Format, m.FileID
+					p.open(gen, m, nil)
+					p.mediaAhead()
+					return
+				}
+				p.throttledWait(wait)
+			})
+		}()
+		return
+	}
+	p.throttledWait(wait)
+}
+
+func (p *Player) throttledWait(wait time.Duration) {
 	if wait <= 0 {
 		wait = 30 * time.Second << min(p.throttles, 4)
 	}

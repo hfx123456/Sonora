@@ -916,3 +916,96 @@ func QQMusicLyricsByMID(mid string) (synced, translation, plain string, err erro
 	}
 	return "", "", lrc, nil
 }
+
+// SearchQQSongMIDs searches QQ Music for matching song MIDs for t, ordered by
+// match quality so callers can try them in sequence when Spotify is throttled.
+func SearchQQSongMIDs(ctx context.Context, cookie string, t Track) []string {
+	title := strings.TrimSpace(t.Name)
+	if title == "" {
+		return nil
+	}
+	artists := make([]string, 0, len(t.Artists))
+	for _, ar := range t.Artists {
+		if name := strings.TrimSpace(ar.Name); name != "" {
+			artists = append(artists, name)
+		}
+	}
+	want := ExternalTrackQuery{
+		Name:     title,
+		Artists:  artists,
+		Album:    strings.TrimSpace(t.Album.Name),
+		Duration: t.Duration,
+	}
+	query := title
+	if len(artists) > 0 {
+		query += " " + artists[0]
+	}
+	payload := map[string]any{
+		"comm": map[string]any{
+			"ct": 24,
+			"cv": 0,
+		},
+		"req": map[string]any{
+			"module": "music.search.SearchCgiService",
+			"method": "DoSearchForQQMusicDesktop",
+			"param": map[string]any{
+				"query":        query,
+				"page_num":     1,
+				"num_per_page": 10,
+				"search_type":  0,
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	var res struct {
+		Req struct {
+			Code int `json:"code"`
+			Data struct {
+				Body struct {
+					Song struct {
+						List []qqRawSong `json:"list"`
+					} `json:"song"`
+				} `json:"body"`
+			} `json:"data"`
+		} `json:"req"`
+	}
+	if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, body, &res); err != nil || res.Req.Code != 0 {
+		return nil
+	}
+	candidates := make([]Track, 0, len(res.Req.Data.Body.Song.List))
+	midByID := make(map[string]string, len(res.Req.Data.Body.Song.List))
+	for _, raw := range res.Req.Data.Body.Song.List {
+		mid := strings.TrimSpace(raw.MID)
+		if mid == "" {
+			continue
+		}
+		qt := raw.toPlaylistTrack()
+		tr := qt.ToTrack()
+		candidates = append(candidates, tr)
+		midByID[tr.ID] = mid
+	}
+	var out []string
+	seen := map[string]bool{}
+	remaining := candidates
+	for len(out) < 3 && len(remaining) > 0 {
+		hit, ok := MatchExternalCandidate(want, remaining, true)
+		if !ok {
+			break
+		}
+		if mid := midByID[hit.ID]; mid != "" && !seen[mid] {
+			seen[mid] = true
+			out = append(out, mid)
+		}
+		next := remaining[:0]
+		for _, c := range remaining {
+			if c.ID != hit.ID {
+				next = append(next, c)
+			}
+		}
+		remaining = next
+	}
+	return out
+}

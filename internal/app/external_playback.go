@@ -56,17 +56,17 @@ func (a *app) trackSourceDisplay(tr *spotify.Track) string {
 	if tr == nil {
 		return ""
 	}
-	if tr.NetEase() || tr.QQMusic() {
-		c := a.externalCache()
-		c.mu.RLock()
-		src := c.resolvedSource[tr.ID]
-		c.mu.RUnlock()
-		if src != "" {
-			return src
-		}
-		if tr.QQMusic() {
-			return "QQ 音乐"
-		}
+	c := a.externalCache()
+	c.mu.RLock()
+	src := c.resolvedSource[tr.ID]
+	c.mu.RUnlock()
+	if src != "" {
+		return src
+	}
+	if tr.QQMusic() {
+		return "QQ 音乐"
+	}
+	if tr.NetEase() {
 		return "网易云"
 	}
 	label, cached := hybridTrackSourceLabel(tr)
@@ -234,4 +234,96 @@ func resolveLocalOrCloudFallback(ctx context.Context, hit spotify.Track) (*spoti
 		}
 	}
 	return nil, errors.New("local fallback unreadable")
+}
+
+var (
+	searchNetEaseForSpotify = spotify.SearchNetEaseSongIDs
+	searchQQForSpotify      = spotify.SearchQQSongMIDs
+)
+
+// resolveSpotifyThrottledFallback finds an alternative playable stream (local /
+// cloud library, NetEase Cloud Music, or QQ Music) when Spotify playback is
+// rate-limited with HTTP 429.
+func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Track) (*spotify.Media, error) {
+	// Record a short Spotify cooldown so external tracks don't immediately cascade
+	// into the same 429 rate limit.
+	cache := a.externalCache()
+	cache.mu.Lock()
+	if until := time.Now().Add(60 * time.Second); until.After(cache.spotifyCooldownUntil) {
+		cache.spotifyCooldownUntil = until
+	}
+	cache.mu.Unlock()
+
+	want := trackToExternalQuery(tr)
+	baseLabel := "Spotify"
+	if tr.NetEase() {
+		baseLabel = "网易云"
+	} else if tr.QQMusic() {
+		baseLabel = "QQ 音乐"
+	}
+
+	// 1. Local or cloud library first (instant, no external rate limit).
+	if localSnap := spotify.LocalTracksSnapshot(); len(localSnap) > 0 {
+		if hit, ok := spotify.MatchExternalCandidate(want, localSnap, false); ok {
+			if m, err := resolveLocalOrCloudFallback(ctx, hit); err == nil && m != nil {
+				src, _ := hybridTrackSourceLabel(&hit)
+				a.setExternalResolvedSource(tr.ID, baseLabel+"（限流已切换 "+src+"）")
+				log.Printf("Spotify 限流: %q (%s) 已切换本地/云盘音源 %s", tr.Name, tr.ID, hit.ID)
+				return m, nil
+			}
+		}
+	}
+
+	// 2. NetEase Cloud Music (skip if this track already originated from NetEase).
+	if !tr.NetEase() && ctx.Err() == nil {
+		if ids := searchNetEaseForSpotify(tr); len(ids) > 0 {
+			neCookie := a.neteasePlaybackCookie()
+			for i, id := range ids {
+				if i >= 3 || ctx.Err() != nil {
+					break
+				}
+				m, err := fetchNetEaseSongMedia(ctx, neCookie, id)
+				if err != nil || m == nil {
+					continue
+				}
+				if probeExternalMedia(ctx, m) != nil {
+					continue
+				}
+				if m.Duration <= 0 {
+					m.Duration = tr.Length()
+				}
+				a.setExternalResolvedSource(tr.ID, baseLabel+"（限流已切换 网易云）")
+				log.Printf("Spotify 限流: %q (%s) 已切换网易云音源 netease:%d", tr.Name, tr.ID, id)
+				return m, nil
+			}
+		}
+	}
+
+	// 3. QQ Music (skip if this track already originated from QQ Music).
+	if !tr.QQMusic() && ctx.Err() == nil {
+		qqCookie := a.qqPlaybackCookie()
+		if mids := searchQQForSpotify(ctx, qqCookie, tr); len(mids) > 0 {
+			uin := spotify.ParseQQCookieUIN(qqCookie)
+			for i, mid := range mids {
+				if i >= 3 || ctx.Err() != nil {
+					break
+				}
+				m, err := fetchQQSongMedia(ctx, qqCookie, uin, mid)
+				if err != nil || m == nil {
+					continue
+				}
+				if probeExternalMedia(ctx, m) != nil {
+					continue
+				}
+				if m.Duration <= 0 {
+					m.Duration = tr.Length()
+				}
+				a.setExternalResolvedSource(tr.ID, baseLabel+"（限流已切换 QQ 音乐）")
+				log.Printf("Spotify 限流: %q (%s) 已切换 QQ 音乐音源 qq:%s", tr.Name, tr.ID, mid)
+				return m, nil
+			}
+		}
+	}
+
+	return nil, errors.New("no alternative audio source available")
 }

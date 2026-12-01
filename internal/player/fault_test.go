@@ -110,6 +110,30 @@ func TestThrottledMediaWaits(t *testing.T) {
 	}
 }
 
+// When Spotify returns 429 and ResolveSpotifyFallback supplies a playable
+// stream, the player switches to it instead of stalling in a throttle wait.
+func TestThrottleFallsBackToAlternativeSourceWhenConfigured(t *testing.T) {
+	ch, p, waits := licensed(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	fallbackCalls := 0
+	p.ResolveSpotifyFallback = func(ctx context.Context, tr spotify.Track) (*spotify.Media, error) {
+		fallbackCalls++
+		return &spotify.Media{File: "http://fallback.example/audio.mp3", Duration: 200 * time.Second}, nil
+	}
+	fails(t, ch, p, "1")
+	next(t, ch) // fallback resolution posts back to UI thread
+	if fallbackCalls != 1 {
+		t.Fatalf("expected 1 fallback call, got %d", fallbackCalls)
+	}
+	if p.Err() != "" || !p.Playing() || len(*waits) != 0 {
+		t.Fatalf("after fallback: err=%q playing=%v waits=%d", p.Err(), p.Playing(), len(*waits))
+	}
+	if p.media == nil || p.media.File != "http://fallback.example/audio.mp3" {
+		t.Fatalf("expected fallback media to be loaded, got %+v", p.media)
+	}
+}
+
 // Paused while it waits, the track doesn't load once the wait is over.
 func TestThrottledPausedStays(t *testing.T) {
 	ch, p, waits := licensed(t, func(w http.ResponseWriter, r *http.Request) {

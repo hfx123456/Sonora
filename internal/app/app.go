@@ -472,6 +472,7 @@ func Run() error {
 		a.pl.SmartFeed = a.smartShuffleFeed()
 		a.pl.ResolveNetEase = a.resolveNetEasePlayback
 		a.pl.ResolveQQMusic = a.resolveQQPlayback
+		a.pl.ResolveSpotifyFallback = a.resolveSpotifyThrottledFallback
 		a.applySavedPlaybackModes()
 		a.pl.Leads = a.mvLead
 		a.pl.Cache = newPartCache(a.settings.CacheMB)
