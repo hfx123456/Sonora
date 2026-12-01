@@ -342,7 +342,8 @@ func link(c *ui.Context, text string, size float32, color, hover ui.Color) ui.El
 // trackTitleLink renders a track's name as a clickable link to its album (or
 // show for podcast episodes) when Album.ID is set, and as plain text otherwise.
 func (a *app) trackTitleLink(c *ui.Context, tr *spotify.Track, size float32, weight int, spacing float32, color, hover ui.Color) ui.Element {
-	if tr.Album.ID == "" {
+	alreadyThere := !a.nowPlaying && tr.Album.ID != "" && a.route == (route{page: pagePlaylist, playlist: tr.Album.ID})
+	if tr.Album.ID == "" || alreadyThere {
 		t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).TextColor(color).SingleLine()
 		if spacing != 0 {
 			t.LetterSpacing(spacing)

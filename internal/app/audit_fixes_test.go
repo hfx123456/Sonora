@@ -464,3 +464,34 @@ func TestSpotifyThrottleFallbackSwitchesToNetEaseAndQQ(t *testing.T) {
 		t.Fatal("expected spotifyCooldownUntil to be set after Spotify throttle fallback")
 	}
 }
+
+// Clicking a song's title text in a playlist row opens its album, while double-clicking the row still plays it.
+func TestPlaylistRowTitleClickOpensAlbum(t *testing.T) {
+	const albumURI = "spotify:album:chinese-paladin"
+	a := newTestApp()
+	a.loadingPl[albumURI] = true // avoid network fetch
+	pid := "spotify:playlist:pl-title-click"
+	a.playlists[pid] = &spotify.Playlist{
+		ID:   pid,
+		Name: "混合歌单",
+		Tracks: []spotify.Track{{
+			ID:       "sp-junerain",
+			Name:     "June Rain",
+			Artists:  []spotify.Artist{{ID: "ar-huge", Name: "Hu Ge"}},
+			Album:    spotify.Album{ID: albumURI, Name: "Chinese Paladin"},
+			Duration: 228000,
+		}},
+	}
+	a.route = route{page: pagePlaylist, playlist: pid}
+
+	tester := ui.NewTester(a.playlistPage, 1000, 700)
+	rowRect, ok := tester.Find("June Rain")
+	if !ok {
+		t.Fatal("track row June Rain not found")
+	}
+	// Click directly on the title text area (paddingX=12 + number=26 + gap=14 = 52px; title sits around +60..100, top half).
+	tester.ClickAt(rowRect.X+70, rowRect.Y+18)
+	if a.next == nil || *a.next != (route{page: pagePlaylist, playlist: albumURI}) {
+		t.Fatalf("clicking song title in playlist row: next=%+v want album %q", a.next, albumURI)
+	}
+}

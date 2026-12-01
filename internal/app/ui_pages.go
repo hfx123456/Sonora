@@ -558,13 +558,30 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 		if !tr.Playable() {
 			row.Opacity(0.42)
 		}
+		playTrack := func() {
+			if pid != "" && strings.TrimSpace(a.playlistQueries[pid]) != "" {
+				a.playPlaylistMatch(pid, *tr)
+			} else if a.route.page == pageLocal && strings.TrimSpace(a.localQuery) != "" {
+				a.playLocalMatch(*tr)
+			} else if spotify.IsHybridPlaylistID(pid) {
+				a.playPlaylistTrack(a.playlists[pid], tracks, i)
+			} else {
+				a.playFrom(a.routeItem(), tracks, i)
+			}
+		}
 		row.Children(func() {
 			ui.Box(c).Width(26).Center().Children(func() {
 				switch {
 				case playing:
 					a.nowPlayingBars(c)
 				case hovered && tr.Playable():
-					ui.Icon(c, iconPlay).Size(13, 13).TextColor(p.text)
+					pb := ui.ButtonBase(c.Key("play")).Size(24, 24).Radius(12).Center().FocusRing(false).Cursor(ui.CursorPointer).Label("播放 " + tr.Name)
+					pb.Children(func() {
+						ui.Icon(c, iconPlay).Size(13, 13).TextColor(p.text)
+					})
+					if pb.Clicked() {
+						playTrack()
+					}
 				default:
 					ui.Textf(c, "%d", i+1).FontSize(13).FontFeatures("tnum").TextColor(p.faint)
 				}
@@ -577,7 +594,9 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 				if playing {
 					name = p.accent
 				}
-				ui.Text(c, tr.Name).FontWeight(500).TextColor(name).FontSize(14).SingleLine()
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					a.trackTitleLink(c.Key("title"), tr, 14, 500, 0, name, name)
+				})
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if !tr.Playable() {
 						label := "不可播放"
@@ -629,15 +648,7 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 			})
 		})
 		if a.rowDoubleClicked(c, row, playing) && tr.Playable() {
-			if pid != "" && strings.TrimSpace(a.playlistQueries[pid]) != "" {
-				a.playPlaylistMatch(pid, *tr)
-			} else if a.route.page == pageLocal && strings.TrimSpace(a.localQuery) != "" {
-				a.playLocalMatch(*tr)
-			} else if spotify.IsHybridPlaylistID(pid) {
-				a.playPlaylistTrack(a.playlists[pid], tracks, i)
-			} else {
-				a.playFrom(a.routeItem(), tracks, i)
-			}
+			playTrack()
 		}
 	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
 }

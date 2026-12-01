@@ -771,7 +771,9 @@ func (a *app) queuePane(c *ui.Context) {
 		row.Children(func() {
 			a.cover(c, tr.Album.PicURL, 96, 42, 7)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tr.Name).FontSize(14).FontWeight(600).SingleLine()
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					a.trackTitleLink(c.Key("title"), tr, 14, 600, 0, white, white)
+				})
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if tr.Video {
 						ui.Text(c, mvName(tr)).FontSize(9).FontWeight(800).TextColor(white.Alpha(0.6)).Padding(0, 4).Radius(3).Border(1, white.Alpha(0.35))

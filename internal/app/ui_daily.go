@@ -369,7 +369,9 @@ func (a *app) dailyPicks(c *ui.Context, songs []spotify.Track, ours bool) {
 					}
 				})
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tr.Name).FontSize(13).FontWeight(600).MaxLines(1)
+					ui.Row(c).AlignItems(ui.Center).Children(func() {
+						a.trackTitleLink(c.Key("title"), tr, 13, 600, 0, white, white)
+					})
 					ui.Text(c, tr.ArtistNames()).FontSize(11.5).TextColor(white.Alpha(0.6)).MaxLines(1)
 				})
 			})
