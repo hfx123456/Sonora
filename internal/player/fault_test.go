@@ -132,6 +132,19 @@ func TestThrottleFallsBackToAlternativeSourceWhenConfigured(t *testing.T) {
 	if p.media == nil || p.media.File != "http://fallback.example/audio.mp3" {
 		t.Fatalf("expected fallback media to be loaded, got %+v", p.media)
 	}
+
+	// During the 429 cooldown window, the next Spotify track should prefer the
+	// fallback directly without hitting Spotify resolve/license again.
+	spotifyCalls := 0
+	resolve = func(string) (*spotify.Media, error) {
+		spotifyCalls++
+		return &spotify.Media{Duration: 200 * time.Second}, nil
+	}
+	p.Next()
+	next(t, ch)
+	if fallbackCalls != 2 || spotifyCalls != 0 {
+		t.Fatalf("during cooldown expected fallback-first without Spotify call: fallbackCalls=%d spotifyCalls=%d", fallbackCalls, spotifyCalls)
+	}
 }
 
 // Paused while it waits, the track doesn't load once the wait is over.

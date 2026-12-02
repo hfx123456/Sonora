@@ -141,9 +141,10 @@ type Player struct {
 
 	// Spotify turned the track away for asking too often: it loads again
 	// once the wait is over, if it is to play then.
-	waiting          bool
-	throttles        int // the times in a row, to wait longer each
-	fallbackTriedGen int // gen for which ResolveSpotifyFallback was already attempted
+	waiting              bool
+	throttles            int       // the times in a row, to wait longer each
+	fallbackTriedGen     int       // gen for which ResolveSpotifyFallback was already attempted
+	spotifyThrottleUntil time.Time // cooldown after Spotify 429; try fallback first while active
 	offline        int // the times in a row the network was down, likewise
 	flaky          int // the times this track failed on the network, Spotify answering
 	networkRetries int // reloads at position after a temporary certificate error
@@ -527,6 +528,10 @@ func pageNetFault(msg string, licence int) bool {
 // rate-limits playback, otherwise waits as Spotify asked, wait, or longer each
 // time if it did not say, then loads the track again from where it was.
 func (p *Player) throttled(wait time.Duration) {
+	cooldown := max(2*time.Minute, wait)
+	if until := time.Now().Add(cooldown); until.After(p.spotifyThrottleUntil) {
+		p.spotifyThrottleUntil = until
+	}
 	if t := p.Current(); t != nil && p.ResolveSpotifyFallback != nil && p.playing && !t.Episode && p.fallbackTriedGen != p.gen {
 		p.fallbackTriedGen = p.gen
 		gen := p.gen
@@ -1715,6 +1720,21 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			}
 			return &spotify.Media{LocalPath: t.LocalPath, Duration: t.Length()}, nil
 		}
+	} else if !t.Episode && p.ResolveSpotifyFallback != nil && time.Now().Before(p.spotifyThrottleUntil) {
+		// While Spotify is in a 429 cooldown window, prefer an alternative
+		// audio source first so we don't keep extending Spotify's rate limit.
+		p.fallbackTriedGen = gen
+		resolveFallback := p.ResolveSpotifyFallback
+		baseResolve := resolve
+		resolveMedia = func(uri string) (*spotify.Media, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			m, err := resolveFallback(ctx, t)
+			cancel()
+			if err == nil && m != nil {
+				return m, nil
+			}
+			return baseResolve(uri)
+		}
 	}
 	if m := p.takeAhead(t.ID); m != nil {
 		resolveMedia = func(string) (*spotify.Media, error) { return m, nil }
@@ -2113,7 +2133,7 @@ func (p *Player) mediaAhead() {
 		at = 0
 	}
 	next := p.queue[p.order[at]]
-	if next.Local() {
+	if next.Local() || time.Now().Before(p.spotifyThrottleUntil) {
 		return
 	}
 	if p.upNext.id == next.ID && (p.upNext.timer != nil || (p.upNext.m != nil && time.Since(p.upNext.at) <= aheadFresh)) {

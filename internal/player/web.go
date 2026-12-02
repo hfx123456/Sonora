@@ -582,6 +582,7 @@ func (w *Web) forward(rw http.ResponseWriter, r *http.Request, method, target st
 		}
 		req.Header.Set("client-token", id.ClientToken)
 		req.Header.Set("User-Agent", spotify.UserAgent)
+		req.Header.Set("Origin", "https://open.spotify.com")
 		req.Header.Set("Referer", "https://open.spotify.com/")
 		if method == http.MethodPost {
 			req.Header.Set("Authorization", "Bearer "+id.Token)

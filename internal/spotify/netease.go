@@ -212,11 +212,23 @@ func SearchNetEaseSongIDs(t Track) []int64 {
 	if q == "" {
 		return nil
 	}
-	ids, err := searchNetEaseCandidates(neteaseQuery{text: q}, t, false)
-	if err != nil {
-		return nil
+	simplified := lyrics.SimplifyText(q)
+	if simplified != "" {
+		q = simplified
 	}
-	return ids
+	if ids, err := searchNetEaseCandidates(neteaseQuery{text: q}, t, false); err == nil && len(ids) > 0 {
+		return ids
+	}
+	// Spotify often uses romanized/English artist names (e.g. "Elva Hsiao")
+	// while NetEase indexes CJK names ("萧亚轩"): retry with title-only query.
+	if len(t.Artists) > 0 {
+		noArtist := t
+		noArtist.Artists = nil
+		if ids, err := searchNetEaseCandidates(neteaseQuery{text: q}, noArtist, false); err == nil && len(ids) > 0 {
+			return ids
+		}
+	}
+	return nil
 }
 
 func searchNetEaseCandidates(query neteaseQuery, t Track, verifyWords bool) ([]int64, error) {
