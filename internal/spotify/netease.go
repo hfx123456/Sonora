@@ -206,25 +206,91 @@ func fetchNetEaseSongLyrics(id int64) (lyric, translation string, pureMusic bool
 	return strings.TrimSpace(res.Lrc.Lyric), strings.TrimSpace(res.Tlyric.Lyric), false, nil
 }
 
-// SearchNetEaseSongIDs searches NetEase Cloud Music for matching song IDs for t.
+// SearchNetEaseSongIDs searches NetEase Cloud Music for strictly matching song
+// IDs for t (requiring both title and artist match so covers or different
+// artists with the same song title are never returned).
 func SearchNetEaseSongIDs(t Track) []int64 {
 	q := cleanTitle(t.Name)
 	if q == "" {
 		return nil
 	}
-	simplified := lyrics.SimplifyText(q)
-	if simplified != "" {
+	if simplified := lyrics.SimplifyText(q); simplified != "" {
 		q = simplified
 	}
-	if ids, err := searchNetEaseCandidates(neteaseQuery{text: q}, t, false); err == nil && len(ids) > 0 {
-		return ids
+	artists := make([]string, 0, len(t.Artists))
+	for _, ar := range t.Artists {
+		if name := strings.TrimSpace(ar.Name); name != "" {
+			artists = append(artists, name)
+		}
 	}
-	// Spotify often uses romanized/English artist names (e.g. "Elva Hsiao")
-	// while NetEase indexes CJK names ("萧亚轩"): retry with title-only query.
-	if len(t.Artists) > 0 {
-		noArtist := t
-		noArtist.Artists = nil
-		if ids, err := searchNetEaseCandidates(neteaseQuery{text: q}, noArtist, false); err == nil && len(ids) > 0 {
+	want := ExternalTrackQuery{
+		Name:     t.Name,
+		Artists:  artists,
+		Album:    t.Album.Name,
+		Duration: t.Duration,
+	}
+	queries := make([]string, 0, 2)
+	if len(artists) > 0 {
+		queries = append(queries, q+" "+lyrics.SimplifyText(artists[0]))
+	}
+	queries = append(queries, q)
+
+	searchOnce := func(query string) []int64 {
+		var found struct {
+			Result struct {
+				Songs []neteaseSong `json:"songs"`
+			} `json:"result"`
+		}
+		if err := netease("/api/cloudsearch/pc?"+url.Values{"s": {query}, "type": {"1"}, "limit": {"10"}}.Encode(), &found); err != nil {
+			return nil
+		}
+		candidates := make([]Track, 0, len(found.Result.Songs))
+		idByTrackID := make(map[string]int64, len(found.Result.Songs))
+		for _, s := range found.Result.Songs {
+			if s.ID <= 0 {
+				continue
+			}
+			ars := make([]Artist, 0, len(s.Artists))
+			for _, a := range s.Artists {
+				if name := strings.TrimSpace(a.Name); name != "" {
+					ars = append(ars, Artist{Name: name})
+				}
+			}
+			tid := "netease:" + strconv.FormatInt(s.ID, 10)
+			candidates = append(candidates, Track{
+				ID:       tid,
+				Name:     s.Name,
+				Artists:  ars,
+				Album:    Album{Name: s.Album.Name},
+				Duration: s.Duration,
+			})
+			idByTrackID[tid] = s.ID
+		}
+		var out []int64
+		seen := map[int64]bool{}
+		remaining := candidates
+		for len(out) < 3 && len(remaining) > 0 {
+			hit, ok := MatchExternalCandidate(want, remaining, true)
+			if !ok {
+				break
+			}
+			if id := idByTrackID[hit.ID]; id > 0 && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+			next := remaining[:0]
+			for _, c := range remaining {
+				if c.ID != hit.ID {
+					next = append(next, c)
+				}
+			}
+			remaining = next
+		}
+		return out
+	}
+
+	for _, query := range queries {
+		if ids := searchOnce(query); len(ids) > 0 {
 			return ids
 		}
 	}
