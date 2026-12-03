@@ -117,7 +117,7 @@
           <li><i>1</i><div><b>Home</b><span>Spotify's own sections and titles, filtered by music or podcasts</span></div></li>
           <li><i>2</i><div><b>Daily mixes and charts</b></div></li>
           <li><i>3</i><div><b>Browse all categories</b></div></li>
-          <li><i>4</i><div><b>Playlists and albums</b><span>Edit your own playlists; ones added on the web or your phone sync over by themselves</span></div></li>
+          <li><i>4</i><div><b>Playlists, albums &amp; 5-source hybrid playlists</b><span>Edit your own playlists and hybrid playlists with sticky locate-currently-playing, click-title-to-album navigation, and optional cross-device GitHub Gist sync</span></div></li>
           <li><i>5</i><div><b>Artist and song pages</b><span>Credits, play counts, similar songs</span></div></li>
           <li><i>6</i><div><b>Search</b><span>Songs, artists, albums, playlists, podcasts</span></div></li>
           <li><i>7</i><div><b>Likes, follows, saves</b></div></li>
@@ -161,7 +161,8 @@
       <div><h3>Hand off between phone and computer (experimental)</h3><p>Your computer appears in the device list of Spotify on your phone: tap it and the music moves over. While the phone plays, the computer can see it and control it.</p></div>
       <div><h3>Errors don't leave it stuck</h3><p>An expired license gets a new identity and a retry. When rate limited, it waits as long as Spotify asks and resumes where it was. When the network drops, it picks up once the network is back.</p></div>
       <div><h3>No downloading a song twice</h3><p>Songs you've played stay on your computer as the encrypted segments they arrived in, so they start faster and use no data. Choose the limit in settings, or clear them all.</p></div>
-      <div><h3>Your data stays on your computer</h3><p>Settings and history are local, and the cookies for renewing a session are stored encrypted. It connects only to Spotify, Gravatar, NetEase and LRCLIB for lyrics, and GitHub to check for updates.</p></div>
+      <div><h3>Cross-device hybrid playlist sync</h3><p>Enter a GitHub Token with only the gist scope in Settings (encrypted in your OS keystore) to auto-discover a private Gist, merge hybrid playlists across devices by updated/deleted timestamps, sync on launch, and auto-upload edits.</p></div>
+      <div><h3>Your data stays on your computer</h3><p>Settings and history are local, and session cookies plus optional sync tokens are stored encrypted. It connects only to Spotify, Gravatar, NetEase and LRCLIB for lyrics, and GitHub for update checks or optional hybrid playlist sync.</p></div>
     </div>
   </section>
 

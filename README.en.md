@@ -8,7 +8,7 @@ English | **[简体中文](README.md)**
 
 <p align="center">
   Native multi-source desktop music player built with <b>Go + MyGo</b> (based on <a href="https://github.com/margbug01/MySpotify">MySpotify</a>)<br>
-  <b>Spotify + Direct NetEase &amp; QQ Music Playlists + 6 Cloud Drives + 5-Source Hybrid Playlists · Smart Cross-Source Dedup &amp; Multi-Tier Fallback · Word-by-Word Bilingual Lyrics · Dynamic Island · Apple Music Mini Player · Windows &amp; macOS</b>
+  <b>Spotify + Direct NetEase &amp; QQ Music Playlists + 6 Cloud Drives + 5-Source Hybrid Playlists (with GitHub Gist Cloud Sync) · Smart Cross-Source Dedup &amp; Multi-Tier Fallback · Word-by-Word Bilingual Lyrics · Dynamic Island · Apple Music Mini Player · Windows &amp; macOS</b>
 </p>
 
 <p align="center">
@@ -80,7 +80,7 @@ Store your personal audio library in your own cloud drive and stream seamlessly 
 ## 4. Unified Track Covers Toggle & Sticky Capsule Search
 
 - **Unified Album Thumbnails**: Playlists, Liked Songs, Recently Played, Daily Mix, Artist Top Tracks, and Local/Cloud Music all display consistent per-row album thumbnails—toggleable anytime in **Settings → Appearance → Show Track Covers in Lists**.
-- **Sticky Capsule Search**: Sticks cleanly to the top while scrolling, with Simplified/Traditional Chinese matching, multi-term filtering, consistent sorting, and full-queue playback preservation.
+- **Sticky Capsule Search & Quick Navigation**: Sticks cleanly to the top while scrolling, with Simplified/Traditional Chinese matching, multi-term filtering, a sticky **Locate Currently Playing** button in playlists and local libraries, click-song-title-to-jump-to-album in both the bottom player bar and track lists, single-click row play buttons, consistent sorting, and full-queue playback preservation.
 
 <table>
   <tr>
@@ -124,10 +124,11 @@ Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 clou
   - Paste any public NetEase (`163cn.tv`) or QQ Music (`y.qq.com`) playlist link, short URL, or numeric ID to add it directly without signing in (automatically fetching full track lists past 1,000+ songs).
 - **Direct-First Playback with Stream Probing & Multi-Tier Cross-Provider Fallback**:
   - NetEase and QQ Music tracks stream directly via their own APIs by default and fetch exact synced/bilingual lyrics by song ID / `songmid`. Before playback, Sonora probes direct stream availability (`Range: bytes=0-1`) across quality tiers (`M800` → `M500` → `C400` + automatic `media_mid`) and backup CDN (`SIP`) nodes to prevent 403/404/503 skips.
-  - When a track is unavailable, VIP-locked, or restricted to a 30-second trial preview, Sonora seamlessly falls back through **Local/Cloud Library → Spotify Full Track → Cross-Provider NetEase** (with Latin diacritic folding, Simplified/Traditional/Japanese Shinjitai normalization, localized CJK artist matching, bidirectional bilingual parens, `Full Ver.` support, and 429 throttle cooldown protection). Hovering the bottom player cover reveals a **Source** row inside the Credits popover showing the active playback source (e.g., `Spotify`, `NetEase`, `QQ Music (Switched to Spotify)`, `QQ Music (Switched to NetEase)`, `Local`, or cloud drive name).
-- **5-Source Hybrid Playlists & Priority Deduplication (`Spotify > Local/Cloud > NetEase > QQ Music`)**:
-  - Import whole Spotify, NetEase, QQ Music, local, or cloud playlists into local Hybrid Playlists with one-click order shuffling, shuffled playback by default, and atomic rollback on disk write errors.
+  - When a track is unavailable, VIP-locked, or restricted to a 30-second trial preview, Sonora seamlessly falls back through **Local/Cloud Library → Spotify Full Track → Cross-Provider NetEase** (with Latin diacritic folding, Simplified/Traditional/Japanese Shinjitai normalization, localized CJK artist matching, bidirectional bilingual parens, `Full Ver.` support, strict artist+title NetEase matching to avoid covers/wrong songs, and 429 cooldown protection without cross-source Spotify misplays). Hovering the bottom player cover reveals a **Source** row inside the Credits popover showing the active playback source (e.g., `Spotify`, `NetEase`, `QQ Music (Switched to Spotify)`, `QQ Music (Switched to NetEase)`, `Local`, or cloud drive name).
+- **5-Source Hybrid Playlists, Priority Deduplication & GitHub Gist Cloud Sync (`Spotify > Local/Cloud > NetEase > QQ Music`)**:
+  - Import whole Spotify, NetEase, QQ Music, local, or cloud playlists into Hybrid Playlists with one-click order shuffling, shuffled playback by default, and atomic rollback on disk write errors.
   - Cross-source duplicate detection automatically skips duplicates during both playlist import and shuffled playback, always keeping the highest-priority source (**Spotify > Local/Cloud > NetEase > QQ Music**).
+  - **Cross-Device GitHub Gist Sync**: Paste a GitHub Personal Access Token with only the `gist` scope in **Settings → Hybrid Playlist Cloud Sync** (encrypted via Windows DPAPI / macOS Keychain). No Gist ID copy-paste required—Sonora automatically creates or discovers your private `sonora-hybrid-playlists.json` Gist, syncs on startup, debounces uploads on local edits, merges titles by `updatedAt`, unions & deduplicates tracks across devices, and propagates deletions via tombstones.
 - **Per-Track Lyrics Timing Offset**:
   - Fine-tune lyrics timing in `±0.2s` steps (with one-click reset) persisted independently per `(track, lyrics source)` across desktop lyrics, Dynamic Island, side panel, Now Playing, and Stage.
 
@@ -150,8 +151,8 @@ Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 clou
 ## Install, Isolation & Build
 
 1. Download from **[Sonora Releases](https://github.com/hfx123456/Sonora/releases/latest)**:
-   - **Windows**: Run `sonora-setup-1.2.3-amd64.exe` for one-click install (handles shortcuts & WebView2), or extract `Sonora-1.2.3-windows-amd64.zip`.
-   - **macOS**: Download `sonora-1.2.3.dmg` (Apple Silicon & Intel) and drag Sonora to Applications (for the first launch of an unnotarized build, right-click → Open or allow it in Privacy & Security).
+   - **Windows**: Run `sonora-setup-1.2.5-amd64.exe` for one-click install (handles shortcuts & WebView2), or extract `Sonora-1.2.5-windows-amd64.zip`.
+   - **macOS**: Download `sonora-1.2.5.dmg` (Apple Silicon & Intel) and drag Sonora to Applications (for the first launch of an unnotarized build, right-click → Open or allow it in Privacy & Security).
    Pure Go native binary (~20 MB) with built-in multi-source lyrics—no `.NET` runtime or extra setup needed.
 2. **Isolated from upstream MySpotify**: Uses its own single-instance lock, icon, identifier (`dev.hfx123456.sonora`), and directories (`%APPDATA%\Sonora` / `%LOCALAPPDATA%\Sonora`), migrating existing settings on first launch without altering the legacy folder.
 
