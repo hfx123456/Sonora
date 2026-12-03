@@ -324,6 +324,14 @@ func (a *app) settingsPage(c *ui.Context) {
 		})
 
 		group("搜索", func() {
+			row("显示艺人", "关闭后在 Spotify 搜索结果页中隐藏「艺人」区块", func() {
+				show := !s.SearchHideArtists
+				ui.Switch(c.Key("search-show-artists"), &show).Label("Spotify 搜索显示艺人").OnClick(func() {
+					s.SearchHideArtists = !show
+					s.save()
+					a.redraw()
+				})
+			})
 			row("显示专辑", "关闭后在 Spotify 搜索结果页中隐藏「专辑」区块", func() {
 				show := !s.SearchHideAlbums
 				ui.Switch(c.Key("search-show-albums"), &show).Label("Spotify 搜索显示专辑").OnClick(func() {

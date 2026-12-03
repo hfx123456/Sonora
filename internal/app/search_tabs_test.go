@@ -245,6 +245,7 @@ func TestSearchTabsDragReorderAndStickyScroll(t *testing.T) {
 func TestSpotifySearchSectionToggles(t *testing.T) {
 	a := newTestApp()
 	a.settings.path = filepath.Join(t.TempDir(), "settings.json")
+	a.found = []spotify.ArtistCard{{ID: "ar1", Name: "Demo Artist"}}
 	a.foundAlbums = []spotify.Playlist{{ID: "spotify:album:a1", Name: "Demo Album"}}
 	a.foundLists = []spotify.Playlist{{ID: "spotify:playlist:p1", Name: "Demo Playlist"}}
 	a.foundShows = []spotify.Playlist{{ID: "spotify:show:s1", Name: "Demo Podcast"}}
@@ -252,26 +253,37 @@ func TestSpotifySearchSectionToggles(t *testing.T) {
 	a.searched = "Demo"
 	a.searchSpotifyLoaded = true
 
-	// Toggle all three switches off in Settings.
+	// Toggle all four switches off in Settings.
 	st := settingsTester(a)
+	click(t, st, "Spotify 搜索显示艺人")
 	click(t, st, "Spotify 搜索显示专辑")
 	click(t, st, "Spotify 搜索显示歌单")
 	click(t, st, "Spotify 搜索显示播客")
-	if !a.settings.SearchHideAlbums || !a.settings.SearchHidePlaylists || !a.settings.SearchHideShows {
-		t.Fatalf("expected all 3 hide flags true, got albums=%v lists=%v shows=%v",
-			a.settings.SearchHideAlbums, a.settings.SearchHidePlaylists, a.settings.SearchHideShows)
+	if !a.settings.SearchHideArtists || !a.settings.SearchHideAlbums || !a.settings.SearchHidePlaylists || !a.settings.SearchHideShows {
+		t.Fatalf("expected all 4 hide flags true, got artists=%v albums=%v lists=%v shows=%v",
+			a.settings.SearchHideArtists, a.settings.SearchHideAlbums, a.settings.SearchHidePlaylists, a.settings.SearchHideShows)
 	}
 
 	a.route = route{page: pageSearch}
 	a.searchTab = searchSourceSpotify
 	tt := ui.NewTester(a.view, 1100, 800)
 	tt.Frame()
-	for _, hidden := range []string{"Demo Album", "Demo Playlist", "Demo Podcast"} {
+	for _, hidden := range []string{"Demo Artist", "Demo Album", "Demo Playlist", "Demo Podcast"} {
 		if _, found := tt.Find(hidden); found {
 			t.Fatalf("expected %q hidden when disabled in settings", hidden)
 		}
 	}
 	if _, found := tt.Find("Demo Song"); !found {
 		t.Fatalf("expected Demo Song to remain visible")
+	}
+
+	// Clicking the quick-toggle pill on the search page re-enables Artists immediately.
+	click(t, tt, "筛选艺人")
+	tt.Frame()
+	if a.settings.SearchHideArtists {
+		t.Fatalf("expected SearchHideArtists false after clicking 筛选艺人")
+	}
+	if _, found := tt.Find("Demo Artist"); !found {
+		t.Fatalf("expected Demo Artist visible after re-enabling on search page")
 	}
 }

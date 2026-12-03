@@ -210,6 +210,7 @@ type settings struct {
 	// SearchSources stores the display order of search tabs ("spotify", "netease", "qq");
 	// the first entry is the default search tab.
 	SearchSources       []string `json:"searchSources,omitempty"`
+	SearchHideArtists   bool     `json:"searchHideArtists,omitempty"`
 	SearchHideAlbums    bool     `json:"searchHideAlbums,omitempty"`
 	SearchHidePlaylists bool     `json:"searchHidePlaylists,omitempty"`
 	SearchHideShows     bool     `json:"searchHideShows,omitempty"`

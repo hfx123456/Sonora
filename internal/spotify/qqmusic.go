@@ -935,15 +935,18 @@ func SearchQQTracks(ctx context.Context, cookie, query string, limit int) ([]Tra
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	uin := cmp.Or(ParseQQCookieUIN(cookie), "0")
 	payload := map[string]any{
 		"comm": map[string]any{
-			"ct": 24,
-			"cv": 0,
+			"ct":  "19",
+			"cv":  "1859",
+			"uin": uin,
 		},
 		"req": map[string]any{
 			"module": "music.search.SearchCgiService",
 			"method": "DoSearchForQQMusicDesktop",
 			"param": map[string]any{
+				"grp":          1,
 				"query":        q,
 				"page_num":     1,
 				"num_per_page": limit,
@@ -1016,15 +1019,18 @@ func SearchQQSongMIDs(ctx context.Context, cookie string, t Track) []string {
 	queries = append(queries, simplifiedTitle)
 
 	searchOnce := func(query string) []string {
+		uin := cmp.Or(ParseQQCookieUIN(cookie), "0")
 		payload := map[string]any{
 			"comm": map[string]any{
-				"ct": 24,
-				"cv": 0,
+				"ct":  "19",
+				"cv":  "1859",
+				"uin": uin,
 			},
 			"req": map[string]any{
 				"module": "music.search.SearchCgiService",
 				"method": "DoSearchForQQMusicDesktop",
 				"param": map[string]any{
+					"grp":          1,
 					"query":        query,
 					"page_num":     1,
 					"num_per_page": 10,

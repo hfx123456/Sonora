@@ -539,6 +539,50 @@ func (a *app) searchSourceChips(c *ui.Context) {
 				}
 			}
 		}
+		if a.searchTab == searchSourceSpotify {
+			ui.Box(c).Grow(1)
+			toggles := []struct {
+				key   string
+				title string
+				hide  *bool
+			}{
+				{"toggle-artists", "艺人", &a.settings.SearchHideArtists},
+				{"toggle-albums", "专辑", &a.settings.SearchHideAlbums},
+				{"toggle-playlists", "歌单", &a.settings.SearchHidePlaylists},
+				{"toggle-shows", "播客", &a.settings.SearchHideShows},
+			}
+			for _, t := range toggles {
+				shown := !*t.hide
+				tip := "点击隐藏「" + t.title + "」区块"
+				if !shown {
+					tip = "点击显示「" + t.title + "」区块"
+				}
+				tb := ui.ButtonBase(c.Key(t.key)).Height(28).PaddingX(11).Radius(14).Center().
+					FocusRing(false).Cursor(ui.CursorPointer).
+					Label("筛选" + t.title).Tooltip(tip)
+				if shown {
+					tb.Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.28)).TextColor(p.accent)
+				} else {
+					bg := ui.Transparent
+					if tb.Hovered() {
+						bg = p.hover
+					}
+					tb.Background(bg).Border(1, p.hairline).TextColor(p.muted)
+				}
+				tb.Children(func() {
+					w := 500
+					if shown {
+						w = 600
+					}
+					ui.Text(c, t.title).FontSize(12).FontWeight(w).SingleLine()
+				})
+				if tb.Clicked() {
+					*t.hide = !*t.hide
+					a.settings.save()
+					a.redraw()
+				}
+			}
+		}
 	})
 }
 
@@ -618,6 +662,10 @@ func (a *app) searchPage(c *ui.Context) {
 		return
 	}
 
+	var visibleArtists []spotify.ArtistCard
+	if !a.settings.SearchHideArtists {
+		visibleArtists = a.found
+	}
 	var visibleAlbums, visibleLists, visibleShows []spotify.Playlist
 	if !a.settings.SearchHideAlbums {
 		visibleAlbums = a.foundAlbums
@@ -628,7 +676,7 @@ func (a *app) searchPage(c *ui.Context) {
 	if !a.settings.SearchHideShows {
 		visibleShows = a.foundShows
 	}
-	hasOtherResults := len(a.found)+len(visibleAlbums)+len(visibleLists)+len(visibleShows) > 0
+	hasOtherResults := len(visibleArtists)+len(visibleAlbums)+len(visibleLists)+len(visibleShows) > 0
 	empty := len(a.results) == 0 && !hasOtherResults
 	if empty && a.searching {
 		a.trackSkeleton(c, a.pageShimmer(c), true, searchStaticHeader)
@@ -655,9 +703,9 @@ func (a *app) searchPage(c *ui.Context) {
 				ui.Text(c, s).FontSize(19).FontWeight(700).LetterSpacing(-0.3).Margin(4, 0, 14, 0)
 			}
 			var hoveredTint, fallbackTint ui.Color
-			if len(a.found) > 0 {
+			if len(visibleArtists) > 0 {
 				title("艺人")
-				if t, hov := a.artistRow(c, a.found); hov {
+				if t, hov := a.artistRow(c, visibleArtists); hov {
 					hoveredTint = cmp.Or(t, hoveredTint)
 				} else if fallbackTint == (ui.Color{}) {
 					fallbackTint = t
