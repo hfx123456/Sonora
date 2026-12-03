@@ -8,7 +8,7 @@ English | **[简体中文](README.md)**
 
 <p align="center">
   Native multi-source desktop music player built with <b>Go + MyGo</b> (based on <a href="https://github.com/margbug01/MySpotify">MySpotify</a>)<br>
-  <b>Spotify + Direct NetEase &amp; QQ Music Playlists + 6 Cloud Drives + 5-Source Hybrid Playlists (with GitHub Gist Cloud Sync) · Smart Cross-Source Dedup &amp; Multi-Tier Fallback · Word-by-Word Bilingual Lyrics · Dynamic Island · Apple Music Mini Player · Windows &amp; macOS</b>
+  <b>Spotify + Direct NetEase &amp; QQ Music Playlists &amp; Multi-Source Search + 6 Cloud Drives + 5-Source Hybrid Playlists (with GitHub Gist Cloud Sync) · Smart Cross-Source Dedup &amp; Multi-Tier Fallback · Word-by-Word Bilingual Lyrics · Dynamic Island · Apple Music Mini Player · Windows &amp; macOS</b>
 </p>
 
 <p align="center">
@@ -161,7 +161,7 @@ Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 clou
     <td width="50%"><img src="docs/screenshots/dual-account-settings-dark.png" alt="Settings Account card with Spotify primary and NetEase & QQ Music secondary accounts (Dark Mode)"><br><b>Unified Multi-Account Settings (Dark Mode)</b>: Matching dark-mode multi-account cards, Liquid Glass, and progress bar settings.</td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><img src="docs/screenshots/home-multisource.png" alt="Sonora v1.2.3 Home overview with pinned playlists and Spotify / NetEase / QQ Music / Hybrid sidebar"><br><b>Sonora v1.2.3 Home Overview</b>: Pinned playlists, separated Spotify / NetEase / QQ Music / Hybrid sections, Liquid Glass, and animated progress bar.</td>
+    <td colspan="2" align="center"><img src="docs/screenshots/home-multisource.png" alt="Sonora v1.2.6 Home overview with pinned playlists and Spotify / NetEase / QQ Music / Hybrid sidebar"><br><b>Sonora v1.2.6 Home Overview</b>: Pinned playlists, separated Spotify / NetEase / QQ Music / Hybrid sections, multi-source search tabs, Liquid Glass, and animated progress bar.</td>
   </tr>
 </table>
 
@@ -170,8 +170,8 @@ Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 clou
 ## Install, Isolation & Build
 
 1. Download from **[Sonora Releases](https://github.com/hfx123456/Sonora/releases/latest)**:
-   - **Windows**: Run `sonora-setup-1.2.5-amd64.exe` for one-click install (handles shortcuts & WebView2), or extract `Sonora-1.2.5-windows-amd64.zip`.
-   - **macOS**: Download `sonora-1.2.5.dmg` (Apple Silicon & Intel) and drag Sonora to Applications (for the first launch of an unnotarized build, right-click → Open or allow it in Privacy & Security).
+   - **Windows**: Run `sonora-setup-1.2.6-amd64.exe` for one-click install (handles shortcuts & WebView2), or extract `Sonora-1.2.6-windows-amd64.zip`.
+   - **macOS**: Download `sonora-1.2.6.dmg` (Apple Silicon & Intel) and drag Sonora to Applications (for the first launch of an unnotarized build, right-click → Open or allow it in Privacy & Security).
    Pure Go native binary (~20 MB) with built-in multi-source lyrics—no `.NET` runtime or extra setup needed.
 2. **Isolated from upstream MySpotify**: Uses its own single-instance lock, icon, identifier (`dev.hfx123456.sonora`), and directories (`%APPDATA%\Sonora` / `%LOCALAPPDATA%\Sonora`), migrating existing settings on first launch without altering the legacy folder.
 
