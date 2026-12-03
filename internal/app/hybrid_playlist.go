@@ -27,22 +27,25 @@ type hybridTrackRecord struct {
 }
 
 type hybridPlaylistEntry struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Description string              `json:"description,omitempty"`
-	CreatedAt   int64               `json:"createdAt"`
-	UpdatedAt   int64               `json:"updatedAt"`
-	Tracks      []hybridTrackRecord `json:"tracks,omitempty"`
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Description   string              `json:"description,omitempty"`
+	CreatedAt     int64               `json:"createdAt"`
+	UpdatedAt     int64               `json:"updatedAt"`
+	Tracks        []hybridTrackRecord `json:"tracks,omitempty"`
+	DeletedTracks map[string]int64    `json:"deletedTracks,omitempty"`
 }
 
 type hybridPlaylistFile struct {
-	Version   int                   `json:"version"`
-	Playlists []hybridPlaylistEntry `json:"playlists"`
+	Version          int                   `json:"version"`
+	Playlists        []hybridPlaylistEntry `json:"playlists"`
+	DeletedPlaylists map[string]int64      `json:"deletedPlaylists,omitempty"`
 }
 
 type hybridPlaylistStore struct {
-	path    string
-	entries []hybridPlaylistEntry
+	path             string
+	entries          []hybridPlaylistEntry
+	deletedPlaylists map[string]int64
 }
 
 var statHybridLocalFile = os.Stat
@@ -80,14 +83,37 @@ func loadHybridPlaylistsFrom(path string) hybridPlaylistStore {
 		}
 		st.entries = append(st.entries, entry)
 	}
+	if len(raw.DeletedPlaylists) > 0 {
+		st.deletedPlaylists = make(map[string]int64, len(raw.DeletedPlaylists))
+		for id, ts := range raw.DeletedPlaylists {
+			if spotify.IsHybridPlaylistID(id) && ts > 0 {
+				st.deletedPlaylists[id] = ts
+			}
+		}
+	}
 	return st
+}
+
+func (s *hybridPlaylistStore) snapshot() hybridPlaylistFile {
+	var del map[string]int64
+	if len(s.deletedPlaylists) > 0 {
+		del = make(map[string]int64, len(s.deletedPlaylists))
+		for k, v := range s.deletedPlaylists {
+			del[k] = v
+		}
+	}
+	return hybridPlaylistFile{
+		Version:          1,
+		Playlists:        cloneHybridEntries(s.entries),
+		DeletedPlaylists: del,
+	}
 }
 
 func (s *hybridPlaylistStore) save() error {
 	if s.path == "" {
 		return nil
 	}
-	b, err := json.MarshalIndent(hybridPlaylistFile{Version: 1, Playlists: s.entries}, "", "  ")
+	b, err := json.MarshalIndent(s.snapshot(), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -277,6 +303,13 @@ func cloneHybridEntries(entries []hybridPlaylistEntry) []hybridPlaylistEntry {
 	cp := make([]hybridPlaylistEntry, len(entries))
 	for i, e := range entries {
 		e.Tracks = slices.Clone(e.Tracks)
+		if len(e.DeletedTracks) > 0 {
+			del := make(map[string]int64, len(e.DeletedTracks))
+			for k, v := range e.DeletedTracks {
+				del[k] = v
+			}
+			e.DeletedTracks = del
+		}
 		cp[i] = e
 	}
 	return cp
@@ -291,6 +324,7 @@ func (a *app) commitHybridStore(prev []hybridPlaylistEntry) bool {
 		return false
 	}
 	a.refreshHybridPlaylists()
+	a.scheduleHybridGistSync()
 	return true
 }
 
@@ -364,8 +398,14 @@ func (a *app) deleteHybridPlaylist(id string) {
 		return
 	}
 	prev := cloneHybridEntries(a.hybridStore.entries)
+	prevDel := mapsCloneInt64(a.hybridStore.deletedPlaylists)
 	a.hybridStore.entries = slices.Delete(a.hybridStore.entries, i, i+1)
+	if a.hybridStore.deletedPlaylists == nil {
+		a.hybridStore.deletedPlaylists = map[string]int64{}
+	}
+	a.hybridStore.deletedPlaylists[id] = time.Now().Unix()
 	if !a.commitHybridStore(prev) {
+		a.hybridStore.deletedPlaylists = prevDel
 		return
 	}
 	delete(a.playlists, id)
@@ -431,6 +471,15 @@ func (a *app) addToHybrid(pid string, tr *spotify.Track) {
 	prev := cloneHybridEntries(a.hybridStore.entries)
 	now := time.Now().Unix()
 	entry.Tracks = append(entry.Tracks, hybridTrackRecord{UID: uid, AddedAt: now, Track: snap})
+	if len(entry.DeletedTracks) > 0 {
+		delete(entry.DeletedTracks, uid)
+		if dk != "" {
+			delete(entry.DeletedTracks, dk)
+		}
+		if snap.ID != "" {
+			delete(entry.DeletedTracks, snap.ID)
+		}
+	}
 	entry.UpdatedAt = now
 	if !a.commitHybridStore(prev) {
 		return
@@ -452,8 +501,20 @@ func (a *app) removeFromHybrid(pid, uid string) {
 		return
 	}
 	prev := cloneHybridEntries(a.hybridStore.entries)
+	removed := entry.Tracks[ti]
+	now := time.Now().Unix()
 	entry.Tracks = slices.Delete(slices.Clone(entry.Tracks), ti, ti+1)
-	entry.UpdatedAt = time.Now().Unix()
+	if entry.DeletedTracks == nil {
+		entry.DeletedTracks = map[string]int64{}
+	}
+	entry.DeletedTracks[removed.UID] = now
+	if dk := hybridTrackDedupKey(removed.Track); dk != "" {
+		entry.DeletedTracks[dk] = now
+	}
+	if removed.Track.ID != "" {
+		entry.DeletedTracks[removed.Track.ID] = now
+	}
+	entry.UpdatedAt = now
 	if !a.commitHybridStore(prev) {
 		return
 	}
@@ -581,6 +642,15 @@ func (a *app) addManyToHybrid(pid string, tracks []spotify.Track) (added, skippe
 		}
 		if dk != "" {
 			keyIndex[dk] = len(entry.Tracks)
+		}
+		if len(entry.DeletedTracks) > 0 {
+			delete(entry.DeletedTracks, uid)
+			if dk != "" {
+				delete(entry.DeletedTracks, dk)
+			}
+			if snap.ID != "" {
+				delete(entry.DeletedTracks, snap.ID)
+			}
 		}
 		entry.Tracks = append(entry.Tracks, hybridTrackRecord{UID: uid, AddedAt: now, Track: snap})
 		added++

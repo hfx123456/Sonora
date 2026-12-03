@@ -89,6 +89,7 @@ type app struct {
 	mine, saved                         []spotify.Playlist   // the listener's playlists: made, and saved
 	hybrids                             []spotify.Playlist   // locally stored hybrid playlists (Spotify + local + cloud + NetEase + QQ Music)
 	hybridStore                         hybridPlaylistStore  // persistence for hybrid playlists
+	gistSync                            hybridGistSyncState  // GitHub Gist cloud sync for hybrid playlists
 	neteaseLists                        []spotify.Playlist   // dedicated NetEase playlists (signed-in account + manually added)
 	qqLists                             []spotify.Playlist   // dedicated QQ Music playlists (signed-in account + manually added)
 	followed                            []spotify.ArtistCard // the artists the listener follows
@@ -458,6 +459,7 @@ func Run() error {
 		a.settings.applyAppearance()
 		// Before anything asks Spotify, or a web page loads.
 		a.applyProxy()
+		a.initHybridGistSync()
 		a.npPane = a.lyricsPaneChosen()
 		a.mvMode = a.mvModeChosen()
 		// Before the window: on Windows it lays out its content as it is

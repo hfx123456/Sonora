@@ -80,6 +80,14 @@ func (c cloudSourceSetting) toCloudSource() localmusic.CloudSource {
 	}
 }
 
+func (s *settings) gistSyncToken() string {
+	return unsealCloudSecret(s.GistSyncSealedToken, s.GistSyncPlainToken)
+}
+
+func (s *settings) setGistSyncToken(tok string) {
+	s.GistSyncSealedToken, s.GistSyncPlainToken = sealCloudPassword(tok)
+}
+
 func (s *settings) cloudSources() []localmusic.CloudSource {
 	out := make([]localmusic.CloudSource, 0, len(s.CloudSources))
 	for _, c := range s.CloudSources {
@@ -132,6 +140,11 @@ type settings struct {
 	QQPlainCookie         string                           `json:"qqPlainCookie,omitempty"`
 	QQPlaylists           []spotify.QQPlaylistSummary      `json:"qqPlaylists,omitempty"`
 	HiddenQQIDs           []string                         `json:"hiddenQqIds,omitempty"`
+	// Hybrid playlist GitHub Gist cloud sync.
+	GistSyncSealedToken string `json:"gistSyncSealedToken,omitempty"`
+	GistSyncPlainToken  string `json:"gistSyncPlainToken,omitempty"`
+	GistSyncID          string `json:"gistSyncId,omitempty"`
+	GistSyncLastAt      int64  `json:"gistSyncLastAt,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`

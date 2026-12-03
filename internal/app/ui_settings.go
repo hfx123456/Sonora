@@ -213,6 +213,37 @@ func (a *app) settingsPage(c *ui.Context) {
 			}
 		})
 
+		group("混合歌单云同步", func() {
+			row("GitHub Token", "填入带 gist 权限的 GitHub Token（各设备填同一个即可自动发现并合并私密 Gist）", func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					in := ui.TextInput(c.Key("gist-sync-token"), &a.gistSync.tokenInput).Password().Placeholder("ghp_...").Label("GitHub Token").Width(200)
+					if in.Submitted() {
+						a.saveHybridGistToken()
+					}
+					label := "保存并同步"
+					if a.gistSync.syncing {
+						label = "同步中…"
+					}
+					if ui.PrimaryButton(c.Key("gist-sync-save"), label).Disabled(a.gistSync.syncing).Clicked() {
+						a.saveHybridGistToken()
+					}
+				})
+			})
+			hasToken := a.settings.gistSyncToken() != ""
+			row("同步状态", a.hybridGistSyncSummary(), func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					if ui.Button(c.Key("gist-sync-now"), "立即同步").Disabled(a.gistSync.syncing || !hasToken).Clicked() {
+						a.syncHybridPlaylists(true)
+					}
+					if hasToken {
+						if ui.Button(c.Key("gist-sync-clear"), "关闭同步").Clicked() {
+							a.clearHybridGistSync()
+						}
+					}
+				})
+			})
+		})
+
 		// Only on macOS, the one with a notch player.
 		if a.notch != nil {
 			group("刘海播放器", func() {
