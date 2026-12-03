@@ -3,13 +3,17 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"vinyl/internal/spotify"
 )
@@ -345,5 +349,75 @@ func TestSettingsGistSyncButtonsTriggerAndClear(t *testing.T) {
 	click(t, tt, "关闭同步")
 	if a.settings.gistSyncToken() != "" || a.settings.GistSyncID != "" {
 		t.Fatalf("expected sync token and gist ID cleared after 关闭同步")
+	}
+}
+
+// With NM_FRAMES set, saves screenshots of the Hybrid Playlist GitHub Gist
+// sync settings card in light and dark mode for documentation.
+func TestHybridGistSyncFrames(t *testing.T) {
+	dir := os.Getenv("NM_FRAMES")
+	if dir == "" {
+		t.Skip("set NM_FRAMES to render gist sync screenshots")
+	}
+	syncAt := time.Date(2026, 12, 3, 9, 30, 0, 0, time.Local).Unix()
+	for _, dark := range []bool{false, true} {
+		a := newTestApp()
+		a.settings = defaultSettings()
+		a.settings.Glass = true
+		if dark {
+			a.settings.Appearance = "dark"
+		} else {
+			a.settings.Appearance = "light"
+		}
+		a.profile = &spotify.Profile{UserID: "alex", Nickname: "Alex", Email: "alex@example.com", AvatarColor: 0x1DB954}
+		a.settings.NetEaseUserID = 10001
+		a.settings.NetEaseNickname = "Alex"
+		a.settings.NetEasePlainCookie = "demo"
+		a.neteaseLists = []spotify.Playlist{
+			{ID: "netease:playlist:1", Name: "我喜欢的音乐"},
+			{ID: "netease:playlist:2", Name: "华语经典"},
+			{ID: "netease:playlist:3", Name: "夜间放松"},
+		}
+		a.settings.QQUIN = "10002"
+		a.settings.QQNickname = "Alex"
+		a.settings.QQPlainCookie = "demo"
+		a.qqLists = []spotify.Playlist{
+			{ID: "qq:playlist:1", Name: "QQ 音乐收藏"},
+			{ID: "qq:playlist:2", Name: "粤语精选"},
+		}
+
+		a.settings.GistSyncPlainToken = "ghp_exampletoken1234567890"
+		a.settings.GistSyncID = "a1b2c3d4e5f60718293a"
+		a.settings.GistSyncLastAt = syncAt
+		a.gistSync.tokenInput = "ghp_exampletoken1234567890"
+		a.hybridStore = hybridPlaylistStore{
+			entries: []hybridPlaylistEntry{
+				{ID: spotify.HybridPlaylistPrefix + "1", Name: "通勤最爱"},
+				{ID: spotify.HybridPlaylistPrefix + "2", Name: "深夜专注"},
+				{ID: spotify.HybridPlaylistPrefix + "3", Name: "日系精选"},
+			},
+		}
+		a.refreshHybridPlaylists()
+		a.open(route{page: pageSettings})
+
+		tt := ui.NewTester(a.view, 1180, 760)
+		tt.SetScale(2)
+		tt.SetDark(dark)
+		tt.Frame()
+		tt.Frame()
+
+		name := "gist-sync-settings.png"
+		if dark {
+			name = "gist-sync-settings-dark.png"
+		}
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
 	}
 }

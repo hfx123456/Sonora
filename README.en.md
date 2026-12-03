@@ -129,6 +129,21 @@ Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 clou
   - Import whole Spotify, NetEase, QQ Music, local, or cloud playlists into Hybrid Playlists with one-click order shuffling, shuffled playback by default, and atomic rollback on disk write errors.
   - Cross-source duplicate detection automatically skips duplicates during both playlist import and shuffled playback, always keeping the highest-priority source (**Spotify > Local/Cloud > NetEase > QQ Music**).
   - **Cross-Device GitHub Gist Sync**: Paste a GitHub Personal Access Token with only the `gist` scope in **Settings → Hybrid Playlist Cloud Sync** (encrypted via Windows DPAPI / macOS Keychain). No Gist ID copy-paste required—Sonora automatically creates or discovers your private `sonora-hybrid-playlists.json` Gist, syncs on startup, debounces uploads on local edits, merges titles by `updatedAt`, unions & deduplicates tracks across devices, and propagates deletions via tombstones.
+
+<details open>
+<summary><b>📖 How to Set Up Hybrid Playlist GitHub Gist Sync (3 Steps, Free &amp; Serverless)</b></summary>
+
+1. **Create a minimal `gist`-only GitHub Token**:
+   - Open [GitHub Classic Token creation](https://github.com/settings/tokens/new), enter a note (e.g., `Sonora Sync`), choose an expiration (or `No expiration`).
+   - Check **only the `gist` (Create gists)** scope at the bottom (leave `repo`, `workflow`, `admin:*`, etc. unchecked), click **Generate token**, and copy the `ghp_...` token.
+2. **Initial upload from your first device**:
+   - Open Sonora → **Settings → Hybrid Playlist Cloud Sync** → paste the token → click **Save & Sync**.
+   - Sonora automatically creates a **private Gist** (`sonora-hybrid-playlists.json`, visible only to you) and uploads your hybrid playlists.
+3. **Auto-sync on any other computer (Windows / macOS)**:
+   - Open Sonora on your second computer → paste the **same token** → click **Save & Sync**.
+   - No Gist ID needed: Sonora auto-discovers the private Gist and merges both devices cleanly. Afterwards, devices don't need to be online at the same time—Sonora syncs on launch and auto-uploads edits after a 3-second debounce.
+
+</details>
 - **Per-Track Lyrics Timing Offset**:
   - Fine-tune lyrics timing in `±0.2s` steps (with one-click reset) persisted independently per `(track, lyrics source)` across desktop lyrics, Dynamic Island, side panel, Now Playing, and Stage.
 
@@ -136,6 +151,10 @@ Bring **Spotify, NetEase Cloud Music, QQ Music, local lossless files, and 6 clou
   <tr>
     <td width="50%"><img src="docs/screenshots/hybrid-playlist.png" alt="5-source Hybrid Playlist and sidebar playlist sections (Light Mode)"><br><b>5-Source Hybrid Playlist (Light Mode)</b>: Mix Spotify, NetEase, QQ Music, local, and cloud tracks with smart dedup and shuffled playback.</td>
     <td width="50%"><img src="docs/screenshots/hybrid-playlist-dark.png" alt="5-source Hybrid Playlist and sidebar playlist sections (Dark Mode)"><br><b>5-Source Hybrid Playlist (Dark Mode)</b>: Adaptive dark cover wash, Liquid Glass bar, and crisp source badges.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/gist-sync-settings.png" alt="Hybrid Playlist GitHub Gist Cloud Sync settings (Light Mode)"><br><b>Hybrid Playlist GitHub Gist Sync (Light Mode)</b>: Paste a <code>gist</code>-scoped token and click Save &amp; Sync to auto-discover your private Gist.</td>
+    <td width="50%"><img src="docs/screenshots/gist-sync-settings-dark.png" alt="Hybrid Playlist GitHub Gist Cloud Sync settings (Dark Mode)"><br><b>Hybrid Playlist GitHub Gist Sync (Dark Mode)</b>: Shows linked Gist ID, last sync timestamp, and hybrid playlist count with one-click Sync Now.</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/dual-account-settings.png" alt="Settings Account card with Spotify primary and NetEase & QQ Music secondary accounts (Light Mode)"><br><b>Unified Multi-Account Settings (Light Mode)</b>: Manage Spotify (Primary), NetEase, and QQ Music side by side with one-click playlist sync.</td>

@@ -163,6 +163,21 @@
   - 任意 Spotify、网易云、QQ 音乐、本机或云盘歌单均可一键整单导入混合歌单，支持 **一键打乱顺序** 与 **主按钮直接随机混播**；磁盘写入失败自动回滚保护，避免数据静默丢失。
   - 导入与随机播放均内置跨音源智能去重，同一首歌在不同来源同时存在时自动跳过重复项，并严格遵循 **`Spotify > 本地/云盘 > 网易云 > QQ 音乐`** 优先级（导入更高优先级音源时自动原位升级）。
   - **GitHub Gist 跨设备自动同步**：在 **「设置 → 混合歌单云同步」** 中填入仅勾选 `gist` 权限的 GitHub Personal Access Token（使用系统钥匙串加密保存），无需手动复制 Gist ID——首台设备自动创建私密 Gist（`sonora-hybrid-playlists.json`），其他设备填入同一个 Token 即可自动发现并拉取；支持启动自动同步、改动后 3 秒防抖自动上传与手动「立即同步」，按歌单 `updatedAt` 合并标题、多端新增曲目自动并集去重，删歌与删歌单通过删除时间戳可靠同步到其他设备。
+
+<details open>
+<summary><b>📖 混合歌单 GitHub Gist 跨设备云同步使用教程（3 步完成，免费、无需服务器）</b></summary>
+
+1. **生成仅含 `gist` 权限的 GitHub Token**：
+   - 打开 [GitHub Classic Token 创建页](https://github.com/settings/tokens/new)，随意填写备注（如 `Sonora Sync`）、选择过期时间（可选 `No expiration`）。
+   - 权限列表里**只勾选最底部的 `gist`（Create gists）这一项**（其余 `repo`、`workflow`、`admin:*` 等全部不勾），拉到页面底部点击 **Generate token** 并复制生成的 `ghp_...`。
+2. **第一台设备（已有混合歌单的电脑）首次上传**：
+   - 打开 Sonora → **「设置 → 混合歌单云同步」** → 粘贴刚才复制的 Token → 点击 **「保存并同步」**。
+   - Sonora 会自动在你的 GitHub 账号下创建一个**私密 Gist**（`sonora-hybrid-playlists.json`，仅你自己可见）并将本地混合歌单上传。
+3. **其他设备（如办公室电脑 / Mac）一键同步**：
+   - 在另一台电脑打开 Sonora → **「设置 → 混合歌单云同步」** → 粘贴**同一个 Token** → 点击 **「保存并同步」**。
+   - 无需手动复制 Gist ID，Sonora 会自动发现该私密 Gist 并与本地歌单智能合并；之后两台电脑无需同时开机——每次启动自动拉取合并，本地增删改歌单后 3 秒自动上传。
+
+</details>
 - **单曲独立歌词时间校准**：
   - 歌词时间偏移按 **「歌曲 + 歌词源」** 独立记忆并持久化，桌面歌词、顶部灵动岛、侧边双语面板、Now Playing 与律动舞台完全同步，提供 `±0.2s` 精细微调与点击归零。
 
@@ -170,6 +185,10 @@
   <tr>
     <td width="50%"><img src="docs/screenshots/hybrid-playlist.png" alt="五源混合歌单与侧栏多音源歌单分组（浅色模式）"><br><b>五源混合歌单（浅色模式）</b>：Spotify、网易云、QQ 音乐、本机与云盘同单混排，一键随机混播与智能去重。</td>
     <td width="50%"><img src="docs/screenshots/hybrid-playlist-dark.png" alt="五源混合歌单与侧栏多音源歌单分组（黑夜模式）"><br><b>五源混合歌单（黑夜模式）</b>：深色封面渐变顶光 + 液态玻璃底栏，多音源徽章清晰直观。</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/gist-sync-settings.png" alt="设置页混合歌单 GitHub Gist 云同步（浅色模式）"><br><b>混合歌单 GitHub Gist 云同步（浅色模式）</b>：填入带 <code>gist</code> 权限的 Token 一键保存并同步，自动发现私密 Gist。</td>
+    <td width="50%"><img src="docs/screenshots/gist-sync-settings-dark.png" alt="设置页混合歌单 GitHub Gist 云同步（黑夜模式）"><br><b>混合歌单 GitHub Gist 云同步（黑夜模式）</b>：实时显示已连接 Gist、上次同步时间与混合歌单数量，支持一键立即同步或关闭。</td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/dual-account-settings.png" alt="设置页 Spotify 主账号与网易云、QQ 音乐子账号统一卡片（浅色模式）"><br><b>三账号统一管理（浅色模式）</b>：Spotify 主账号与网易云 / QQ 音乐子账号统一头像样式，一键刷新歌单。</td>
