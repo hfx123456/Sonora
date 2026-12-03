@@ -22,6 +22,33 @@ import (
 	"vinyl/internal/spotify"
 )
 
+type searchSource int
+
+const (
+	searchSourceSpotify searchSource = iota
+	searchSourceNetEase
+	searchSourceQQ
+)
+
+type searchExternalState struct {
+	query   string
+	loading bool
+	loaded  bool
+	err     string
+	tracks  []spotify.Track
+}
+
+type searchTabDragState struct {
+	active        bool
+	dragged       bool
+	suppressClick bool
+	src           searchSource
+	startX        float32
+	anchorX       float32
+	curX          float32
+	handles       [3]ui.Handle
+}
+
 type pageKind int
 
 const (
@@ -158,13 +185,19 @@ type app struct {
 	pageScroll ui.ScrollState
 	navScroll  ui.ScrollState
 
-	query             string
-	searched          string
-	results           []spotify.Track
-	found             []spotify.ArtistCard // the artists matching the search
-	searching         bool
-	searchGen         uint64
-	searchErr         string
+	query               string
+	searched            string
+	searchTab           searchSource
+	searchTabDrag       searchTabDragState
+	searchHeroHeight    float32
+	searchSpotifyLoaded bool
+	searchNetEase       searchExternalState
+	searchQQ            searchExternalState
+	results             []spotify.Track
+	found               []spotify.ArtistCard // the artists matching the search
+	searching           bool
+	searchGen           uint64
+	searchErr           string
 	searchBox         ui.Handle
 	playlistSearchBox ui.Handle
 
@@ -452,6 +485,7 @@ func Run() error {
 	}
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
+		a.searchTab = a.settings.orderedSearchSources()[0]
 		a.lyricsOffsets = loadLyricsOffsets()
 		a.loadHybridPlaylists()
 		a.loadNetEaseLibrary()

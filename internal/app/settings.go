@@ -80,6 +80,68 @@ func (c cloudSourceSetting) toCloudSource() localmusic.CloudSource {
 	}
 }
 
+func searchSourceKey(src searchSource) string {
+	switch src {
+	case searchSourceNetEase:
+		return "netease"
+	case searchSourceQQ:
+		return "qq"
+	default:
+		return "spotify"
+	}
+}
+
+func parseSearchSourceKey(k string) (searchSource, bool) {
+	switch k {
+	case "spotify":
+		return searchSourceSpotify, true
+	case "netease":
+		return searchSourceNetEase, true
+	case "qq":
+		return searchSourceQQ, true
+	default:
+		return searchSourceSpotify, false
+	}
+}
+
+func searchSourceLabel(src searchSource) string {
+	switch src {
+	case searchSourceNetEase:
+		return "网易云"
+	case searchSourceQQ:
+		return "QQ 音乐"
+	default:
+		return "Spotify"
+	}
+}
+
+func (s *settings) orderedSearchSources() []searchSource {
+	defaults := []searchSource{searchSourceSpotify, searchSourceNetEase, searchSourceQQ}
+	out := make([]searchSource, 0, len(defaults))
+	seen := [3]bool{}
+	for _, k := range s.SearchSources {
+		if src, ok := parseSearchSourceKey(k); ok && !seen[src] {
+			seen[src] = true
+			out = append(out, src)
+		}
+	}
+	for _, src := range defaults {
+		if !seen[src] {
+			seen[src] = true
+			out = append(out, src)
+		}
+	}
+	return out
+}
+
+func (s *settings) setSearchSourceOrder(order []searchSource) {
+	keys := make([]string, 0, len(order))
+	for _, src := range order {
+		keys = append(keys, searchSourceKey(src))
+	}
+	s.SearchSources = keys
+}
+
 func (s *settings) gistSyncToken() string {
 	return unsealCloudSecret(s.GistSyncSealedToken, s.GistSyncPlainToken)
 }
@@ -145,6 +207,12 @@ type settings struct {
 	GistSyncPlainToken  string `json:"gistSyncPlainToken,omitempty"`
 	GistSyncID          string `json:"gistSyncId,omitempty"`
 	GistSyncLastAt      int64  `json:"gistSyncLastAt,omitempty"`
+	// SearchSources stores the display order of search tabs ("spotify", "netease", "qq");
+	// the first entry is the default search tab.
+	SearchSources       []string `json:"searchSources,omitempty"`
+	SearchHideAlbums    bool     `json:"searchHideAlbums,omitempty"`
+	SearchHidePlaylists bool     `json:"searchHidePlaylists,omitempty"`
+	SearchHideShows     bool     `json:"searchHideShows,omitempty"`
 	// Notch shows the quick player around the notch: the listener turns
 	// it on.
 	Notch bool `json:"notch"`

@@ -323,6 +323,33 @@ func (a *app) settingsPage(c *ui.Context) {
 			})
 		})
 
+		group("搜索", func() {
+			row("显示专辑", "关闭后在 Spotify 搜索结果页中隐藏「专辑」区块", func() {
+				show := !s.SearchHideAlbums
+				ui.Switch(c.Key("search-show-albums"), &show).Label("Spotify 搜索显示专辑").OnClick(func() {
+					s.SearchHideAlbums = !show
+					s.save()
+					a.redraw()
+				})
+			})
+			row("显示歌单", "关闭后在 Spotify 搜索结果页中隐藏「歌单」区块", func() {
+				show := !s.SearchHidePlaylists
+				ui.Switch(c.Key("search-show-playlists"), &show).Label("Spotify 搜索显示歌单").OnClick(func() {
+					s.SearchHidePlaylists = !show
+					s.save()
+					a.redraw()
+				})
+			})
+			row("显示播客", "关闭后在 Spotify 搜索结果页中隐藏「播客」区块", func() {
+				show := !s.SearchHideShows
+				ui.Switch(c.Key("search-show-shows"), &show).Label("Spotify 搜索显示播客").OnClick(func() {
+					s.SearchHideShows = !show
+					s.save()
+					a.redraw()
+				})
+			})
+		})
+
 		group("歌词", func() {
 			row("中文歌词字体", "单独设置中文原词和中文译文的字体；优先列出本机常见中文字体", func() {
 				selected := s.FusionChineseFont

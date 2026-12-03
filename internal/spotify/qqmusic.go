@@ -919,6 +919,73 @@ func QQMusicLyricsByMID(mid string) (synced, translation, plain string, err erro
 	return "", "", lrc, nil
 }
 
+// SearchQQTracks searches QQ Music for songs matching query and returns Track
+// values compatible with Sonora's track rows and direct QQ Music playback.
+func SearchQQTracks(ctx context.Context, cookie, query string, limit int) ([]Track, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 60 {
+		limit = 60
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	payload := map[string]any{
+		"comm": map[string]any{
+			"ct": 24,
+			"cv": 0,
+		},
+		"req": map[string]any{
+			"module": "music.search.SearchCgiService",
+			"method": "DoSearchForQQMusicDesktop",
+			"param": map[string]any{
+				"query":        q,
+				"page_num":     1,
+				"num_per_page": limit,
+				"search_type":  0,
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Req struct {
+			Code int `json:"code"`
+			Data struct {
+				Body struct {
+					Song struct {
+						List []qqRawSong `json:"list"`
+					} `json:"song"`
+				} `json:"body"`
+			} `json:"data"`
+		} `json:"req"`
+	}
+	if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, body, &res); err != nil {
+		return nil, err
+	}
+	if res.Req.Code != 0 {
+		return nil, fmt.Errorf("QQ 音乐搜索失败 (%d)", res.Req.Code)
+	}
+	out := make([]Track, 0, len(res.Req.Data.Body.Song.List))
+	seen := make(map[string]bool, len(res.Req.Data.Body.Song.List))
+	for _, raw := range res.Req.Data.Body.Song.List {
+		mid := strings.TrimSpace(raw.MID)
+		if mid == "" || seen[mid] {
+			continue
+		}
+		seen[mid] = true
+		out = append(out, raw.toPlaylistTrack().ToTrack())
+	}
+	return out, nil
+}
+
 // SearchQQSongMIDs searches QQ Music for matching song MIDs for t, ordered by
 // match quality so callers can try them in sequence when Spotify is throttled.
 func SearchQQSongMIDs(ctx context.Context, cookie string, t Track) []string {

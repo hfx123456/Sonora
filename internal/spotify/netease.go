@@ -97,7 +97,8 @@ type neteaseSong struct {
 		Name string `json:"name"`
 	} `json:"ar"`
 	Album struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		PicURL string `json:"picUrl"`
 	} `json:"al"`
 	Duration int64 `json:"dt"`
 }
@@ -400,11 +401,73 @@ func neteaseAliasMatches(want string, alia, tns []string) bool {
 	return false
 }
 
+// SearchNetEaseTracks searches NetEase Cloud Music for playable track entries
+// matching query, returning Track values compatible with Sonora's track rows
+// and direct NetEase playback resolver.
+func SearchNetEaseTracks(ctx context.Context, query string, limit int) ([]Track, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 60 {
+		limit = 60
+	}
+	path := "/api/cloudsearch/pc?" + url.Values{
+		"s":     {q},
+		"type":  {"1"},
+		"limit": {strconv.Itoa(limit)},
+	}.Encode()
+	var found struct {
+		Result struct {
+			Songs []neteaseSong `json:"songs"`
+		} `json:"result"`
+	}
+	if err := neteaseWithContext(ctx, path, &found); err != nil {
+		return nil, err
+	}
+	out := make([]Track, 0, len(found.Result.Songs))
+	seen := make(map[int64]bool, len(found.Result.Songs))
+	for _, s := range found.Result.Songs {
+		if s.ID <= 0 || seen[s.ID] {
+			continue
+		}
+		seen[s.ID] = true
+		artists := make([]Artist, 0, len(s.Artists))
+		for _, ar := range s.Artists {
+			if name := strings.TrimSpace(ar.Name); name != "" {
+				artists = append(artists, Artist{Name: name})
+			}
+		}
+		pic := strings.TrimSpace(s.Album.PicURL)
+		if strings.HasPrefix(pic, "http://") {
+			pic = "https://" + strings.TrimPrefix(pic, "http://")
+		}
+		out = append(out, Track{
+			ID:       "netease:" + strconv.FormatInt(s.ID, 10),
+			Name:     strings.TrimSpace(s.Name),
+			Artists:  artists,
+			Album:    Album{Name: strings.TrimSpace(s.Album.Name), PicURL: pic},
+			Duration: s.Duration,
+		})
+	}
+	return out, nil
+}
+
 // netease gets path from NetEase into out, as its web page does, without
 // signing in.
 func netease(path string, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	return neteaseWithContext(ctx, path, out)
+}
+
+func neteaseWithContext(ctx context.Context, path string, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, neteaseURL+path, nil)
 	if err != nil {
 		return err

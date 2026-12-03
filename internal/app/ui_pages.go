@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -427,13 +428,210 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 	})
 }
 
+const searchTabsToolbarHeight = 46
+
+func (a *app) searchSourceChips(c *ui.Context) {
+	p := a.pal
+	sources := a.settings.orderedSearchSources()
+	ui.Row(c).Height(searchTabsToolbarHeight).Gap(8).AlignItems(ui.Center).PaddingX(12).Children(func() {
+		for _, src := range sources {
+			label := searchSourceLabel(src)
+			on := a.searchTab == src
+			draggingThis := a.searchTabDrag.active && a.searchTabDrag.dragged && a.searchTabDrag.src == src
+			b := ui.ButtonBase(c.Key("search-tab-" + label)).Bind(&a.searchTabDrag.handles[src]).
+				Height(32).PaddingX(14).Radius(999).Center().FocusRing(false).Label(label).Cursor(ui.CursorPointer)
+			bg, fg := p.text.Alpha(0.07), p.text
+			switch {
+			case on:
+				bg, fg = p.text, p.bg
+			case draggingThis:
+				bg = p.text.Alpha(0.16)
+			case b.Hovered():
+				bg = p.text.Alpha(0.13)
+			}
+			if a.glassEnabled() && !on {
+				b.Material(a.liquidGlass(true, ui.Color{}))
+			} else {
+				b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 140 * time.Millisecond}))
+			}
+			if draggingThis {
+				b.Shadow(0, 8, 20, -4, p.cardShade)
+				dx := min(max(a.searchTabDrag.curX-a.searchTabDrag.anchorX, -220), 220)
+				b.AnimatePose(ui.Pose{X: dx, Y: -1.5, Scale: 1.05}, ui.Animation{Duration: 16 * time.Millisecond})
+			} else {
+				b.AnimatePose(ui.Pose{X: 0, Y: 0, Scale: 1}, ui.Snappy)
+			}
+			b.Children(func() {
+				ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine()
+			})
+			tabSrc := src
+			b.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Button != 0 && ev.Kind != ui.InputPointerMove {
+					return false
+				}
+				bounds := a.searchTabDrag.handles[tabSrc].Bounds(c)
+				wx := bounds.X + ev.X
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					a.searchTabDrag.active = true
+					a.searchTabDrag.dragged = false
+					a.searchTabDrag.suppressClick = false
+					a.searchTabDrag.src = tabSrc
+					a.searchTabDrag.startX = wx
+					a.searchTabDrag.anchorX = wx
+					a.searchTabDrag.curX = wx
+				case ui.InputPointerMove:
+					if !a.searchTabDrag.active || a.searchTabDrag.src != tabSrc {
+						return false
+					}
+					a.searchTabDrag.curX = wx
+					if !a.searchTabDrag.dragged {
+						dx := wx - a.searchTabDrag.startX
+						if dx < 0 {
+							dx = -dx
+						}
+						if dx >= 6 {
+							a.searchTabDrag.dragged = true
+						}
+					}
+					if a.searchTabDrag.dragged {
+						curOrder := a.settings.orderedSearchSources()
+						idx := slices.Index(curOrder, tabSrc)
+						for idx > 0 {
+							selfB := a.searchTabDrag.handles[tabSrc].Bounds(c)
+							leftB := a.searchTabDrag.handles[curOrder[idx-1]].Bounds(c)
+							if leftB.W <= 0 || wx >= leftB.X+leftB.W/2 {
+								break
+							}
+							a.searchTabDrag.anchorX += leftB.X - selfB.X
+							a.moveSearchSource(tabSrc, -1)
+							curOrder = a.settings.orderedSearchSources()
+							idx = slices.Index(curOrder, tabSrc)
+						}
+						for idx >= 0 && idx < len(curOrder)-1 {
+							selfB := a.searchTabDrag.handles[tabSrc].Bounds(c)
+							rightB := a.searchTabDrag.handles[curOrder[idx+1]].Bounds(c)
+							if rightB.W <= 0 || wx <= rightB.X+rightB.W/2 {
+								break
+							}
+							a.searchTabDrag.anchorX += (rightB.X + rightB.W) - (selfB.X + selfB.W)
+							a.moveSearchSource(tabSrc, 1)
+							curOrder = a.settings.orderedSearchSources()
+							idx = slices.Index(curOrder, tabSrc)
+						}
+						a.redraw()
+					}
+				case ui.InputPointerUp:
+					if a.searchTabDrag.active && a.searchTabDrag.src == tabSrc {
+						a.searchTabDrag.suppressClick = a.searchTabDrag.dragged
+						a.searchTabDrag.active = false
+						a.searchTabDrag.dragged = false
+						a.redraw()
+					}
+				}
+				return false
+			})
+			if b.Clicked() {
+				if a.searchTabDrag.suppressClick {
+					a.searchTabDrag.suppressClick = false
+				} else {
+					a.chooseSearchTab(tabSrc)
+				}
+			}
+		}
+	})
+}
+
+func (a *app) pinSearchTabs(c *ui.Context, list ui.Element, headerHeight float32) {
+	top, _ := a.insets(c)
+	offset, headerVisible := a.trackHeaderOffset()
+	if !headerVisible {
+		offset = headerHeight
+	}
+	tabsTop := top + pageGap + max(0, headerHeight-offset)
+	bar := ui.Column(c.Key("search-tabs-toolbar")).Absolute().Top(tabsTop).Left(0).Right(0).Height(searchTabsToolbarHeight).PaddingX(pagePad - 12)
+	if offset >= headerHeight {
+		clipTop := tabsTop + searchTabsToolbarHeight
+		list.ClipInset(clipTop, 0, 0, 0, 0)
+		_, height := c.Size()
+		if height > clipTop+24 {
+			list.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: ui.Transparent, At: clipTop / height},
+				{Color: white, At: (clipTop + 24) / height},
+			}})
+		}
+	}
+	bar.Children(func() { a.searchSourceChips(c) })
+}
+
 func (a *app) searchPage(c *ui.Context) {
-	hasOtherResults := len(a.found)+len(a.foundAlbums)+len(a.foundLists)+len(a.foundShows) > 0
+	searchStaticHeader := func(c *ui.Context) {
+		a.heading(c, "“"+a.searched+"”", "搜索")
+		a.searchSourceChips(c)
+	}
+	renderSearchList := func(tracks []spotify.Track, extraHeader func(c *ui.Context)) {
+		list := a.trackRows(c, tracks, a.settings.PlaylistTrackCovers, func(c *ui.Context) {
+			hero := ui.Column(c.Key("search-hero")).Children(func() {
+				a.heading(c, "“"+a.searched+"”", "搜索")
+			})
+			if h := hero.LayoutBounds().H; h > 0 && h != a.searchHeroHeight {
+				a.searchHeroHeight = h
+				c.AnimationFrame()
+			}
+			ui.Box(c.Key("search-tabs-space")).Height(searchTabsToolbarHeight + 8)
+			if extraHeader != nil {
+				extraHeader(c)
+			}
+		}, nil)
+		heroHeight := a.searchHeroHeight
+		if heroHeight <= 0 {
+			heroHeight = 76
+		}
+		a.pinSearchTabs(c, list, heroHeight)
+	}
+
+	if a.searchTab != searchSourceSpotify {
+		st := &a.searchNetEase
+		if a.searchTab == searchSourceQQ {
+			st = &a.searchQQ
+		}
+		if len(st.tracks) == 0 && st.loading {
+			a.trackSkeleton(c, a.pageShimmer(c), true, searchStaticHeader)
+			return
+		}
+		if len(st.tracks) == 0 {
+			msg := st.err
+			if msg == "" {
+				msg = "没有找到相关歌曲"
+			}
+			top, bottom := a.insets(c)
+			ui.Column(c).Grow(1).Padding(top+pageGap, pagePad, bottom, pagePad).Children(func() {
+				searchStaticHeader(c)
+				a.centered(c, msg, nil)
+			})
+			return
+		}
+		if tint := a.coverTint(st.tracks[0].Album.PicURL, 96); tint != (ui.Color{}) {
+			a.setPageTint(c, pageSearch, tint)
+		}
+		renderSearchList(st.tracks, nil)
+		return
+	}
+
+	var visibleAlbums, visibleLists, visibleShows []spotify.Playlist
+	if !a.settings.SearchHideAlbums {
+		visibleAlbums = a.foundAlbums
+	}
+	if !a.settings.SearchHidePlaylists {
+		visibleLists = a.foundLists
+	}
+	if !a.settings.SearchHideShows {
+		visibleShows = a.foundShows
+	}
+	hasOtherResults := len(a.found)+len(visibleAlbums)+len(visibleLists)+len(visibleShows) > 0
 	empty := len(a.results) == 0 && !hasOtherResults
 	if empty && a.searching {
-		a.trackSkeleton(c, a.pageShimmer(c), true, func(c *ui.Context) {
-			a.heading(c, "“"+a.searched+"”", "搜索")
-		})
+		a.trackSkeleton(c, a.pageShimmer(c), true, searchStaticHeader)
 		return
 	}
 	if empty {
@@ -443,13 +641,12 @@ func (a *app) searchPage(c *ui.Context) {
 		}
 		top, bottom := a.insets(c)
 		ui.Column(c).Grow(1).Padding(top+pageGap, pagePad, bottom, pagePad).Children(func() {
-			a.heading(c, "“"+a.searched+"”", "搜索")
+			searchStaticHeader(c)
 			a.centered(c, msg, nil)
 		})
 		return
 	}
-	a.trackRows(c, a.results, a.settings.PlaylistTrackCovers, func(c *ui.Context) {
-		a.heading(c, "“"+a.searched+"”", "搜索")
+	renderSearchList(a.results, func(c *ui.Context) {
 		if !hasOtherResults {
 			return
 		}
@@ -472,7 +669,7 @@ func (a *app) searchPage(c *ui.Context) {
 			for _, s := range []struct {
 				name  string
 				lists []spotify.Playlist
-			}{{"专辑", a.foundAlbums}, {"歌单", a.foundLists}, {"播客", a.foundShows}} {
+			}{{"专辑", visibleAlbums}, {"歌单", visibleLists}, {"播客", visibleShows}} {
 				if len(s.lists) == 0 {
 					continue
 				}
@@ -494,7 +691,7 @@ func (a *app) searchPage(c *ui.Context) {
 				ui.Text(c, "歌曲").FontSize(19).FontWeight(700).LetterSpacing(-0.3).Margin(4, 0, 6, 0)
 			}
 		})
-	}, nil)
+	})
 }
 
 // trackRows lists tracks under a header, and over a footer if any, which
@@ -523,7 +720,14 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 	if footer != nil {
 		n++
 	}
-	return ui.List(c.Key(a.route), &a.trackList, n, func(i int) {
+	var listKey any = a.route
+	if a.route.page == pageSearch {
+		listKey = struct {
+			r   route
+			tab searchSource
+		}{a.route, a.searchTab}
+	}
+	return ui.List(c.Key(listKey), &a.trackList, n, func(i int) {
 		if i == 0 {
 			ui.Column(c).Children(func() {
 				a.startMark(c)

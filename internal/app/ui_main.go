@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"log"
 	"math/rand/v2"
 	"runtime"
@@ -531,6 +532,7 @@ func (a *app) unifiedBackdrop(c *ui.Context, root ui.Element) {
 				washStrength = 0.16
 			}
 		}
+		washStrength = root.AnimateTo("page-wash-strength", washStrength, ui.Animation{Duration: 280 * time.Millisecond})
 	case pagePlaylist:
 		if pl := a.playlists[a.route.playlist]; pl != nil {
 			washColor = ui.Hex("#5E46E8")
@@ -946,6 +948,7 @@ func (a *app) search(q string) {
 	if a.route.page != pageSearch {
 		a.pushHistory(a.route)
 		a.forward = nil
+		a.searchTab = a.settings.orderedSearchSources()[0]
 	}
 	a.leave()
 	a.route = route{page: pageSearch}
@@ -953,30 +956,149 @@ func (a *app) search(q string) {
 	a.runSearch(q)
 }
 
-// runSearch loads the results of q, wherever the listener is.
+var (
+	searchNetEaseTracks = spotify.SearchNetEaseTracks
+	searchQQTracks      = spotify.SearchQQTracks
+	searchPost          = func(a *app, fn func()) { a.post(fn) }
+)
+
+// runSearch loads the results of q for the active search tab only, resetting
+// cached results for other tabs so they load lazily when selected.
 func (a *app) runSearch(q string) {
 	a.searchGen++
-	gen, account := a.searchGen, a.accountGen
-	a.searched, a.searching, a.searchErr, a.results, a.found = q, true, "", nil, nil
+	a.searched = q
+	a.searching = false
+	a.searchSpotifyLoaded = false
+	a.searchErr = ""
+	a.results, a.found = nil, nil
 	a.foundAlbums, a.foundLists, a.foundShows = nil, nil, nil
-	go func() {
-		var found []spotify.ArtistCard
-		var albums, lists, shows []spotify.Playlist
-		var wg sync.WaitGroup
-		wg.Go(func() { found, _ = spotify.SearchArtists(q, 12) })
-		wg.Go(func() { albums, lists, shows, _ = spotify.SearchLists(q, 12) })
-		res, err := spotify.Search(q, 60)
-		wg.Wait()
-		a.post(func() {
-			if gen != a.searchGen || account != a.accountGen || a.quitting {
-				return
-			}
-			a.searching = false
-			a.results, a.found = res, found
-			a.foundAlbums, a.foundLists, a.foundShows = albums, lists, shows
-			if err != nil {
-				a.searchErr = "搜索失败，请稍后再试"
-			}
-		})
-	}()
+	a.searchNetEase = searchExternalState{}
+	a.searchQQ = searchExternalState{}
+	a.trackList = ui.ListState{}
+	a.loadSearchTab(a.searchTab)
+}
+
+func (a *app) chooseSearchTab(tab searchSource) {
+	if a.searchTab == tab {
+		return
+	}
+	a.searchTab = tab
+	a.trackList = ui.ListState{}
+	if a.searched != "" {
+		a.loadSearchTab(tab)
+	}
+}
+
+func (a *app) setDefaultSearchSource(tab searchSource) {
+	order := a.settings.orderedSearchSources()
+	idx := slices.Index(order, tab)
+	if idx > 0 {
+		order = slices.Delete(order, idx, idx+1)
+		order = slices.Insert(order, 0, tab)
+		a.settings.setSearchSourceOrder(order)
+		a.settings.save()
+	}
+	a.toast = "已将 " + searchSourceLabel(tab) + " 设为默认搜索源"
+	a.chooseSearchTab(tab)
+	a.redraw()
+}
+
+func (a *app) moveSearchSource(tab searchSource, delta int) {
+	order := a.settings.orderedSearchSources()
+	idx := slices.Index(order, tab)
+	dst := idx + delta
+	if idx < 0 || dst < 0 || dst >= len(order) {
+		return
+	}
+	order[idx], order[dst] = order[dst], order[idx]
+	a.settings.setSearchSourceOrder(order)
+	a.settings.save()
+	a.redraw()
+}
+
+func (a *app) resetSearchSourceOrder() {
+	a.settings.SearchSources = nil
+	a.settings.save()
+	a.toast = "已恢复默认搜索源顺序"
+	a.redraw()
+}
+
+func (a *app) loadSearchTab(tab searchSource) {
+	q := strings.TrimSpace(a.searched)
+	if q == "" {
+		return
+	}
+	gen, account := a.searchGen, a.accountGen
+	switch tab {
+	case searchSourceSpotify:
+		if a.searching || a.searchSpotifyLoaded {
+			return
+		}
+		a.searching = true
+		a.searchErr = ""
+		go func() {
+			var found []spotify.ArtistCard
+			var albums, lists, shows []spotify.Playlist
+			var wg sync.WaitGroup
+			wg.Go(func() { found, _ = spotify.SearchArtists(q, 12) })
+			wg.Go(func() { albums, lists, shows, _ = spotify.SearchLists(q, 12) })
+			res, err := spotify.Search(q, 60)
+			wg.Wait()
+			searchPost(a, func() {
+				if gen != a.searchGen || account != a.accountGen || a.quitting {
+					return
+				}
+				a.searching = false
+				a.searchSpotifyLoaded = true
+				a.results, a.found = res, found
+				a.foundAlbums, a.foundLists, a.foundShows = albums, lists, shows
+				if err != nil {
+					a.searchErr = "搜索失败，请稍后再试"
+				}
+			})
+		}()
+	case searchSourceNetEase:
+		if a.searchNetEase.loading || (a.searchNetEase.loaded && a.searchNetEase.query == q) {
+			return
+		}
+		a.searchNetEase = searchExternalState{query: q, loading: true}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			res, err := searchNetEaseTracks(ctx, q, 40)
+			searchPost(a, func() {
+				if gen != a.searchGen || account != a.accountGen || a.quitting {
+					return
+				}
+				a.searchNetEase.loading = false
+				a.searchNetEase.loaded = true
+				a.searchNetEase.tracks = res
+				if err != nil {
+					a.searchNetEase.err = "网易云搜索失败，请稍后再试"
+				}
+			})
+		}()
+	case searchSourceQQ:
+		if a.searchQQ.loading || (a.searchQQ.loaded && a.searchQQ.query == q) {
+			return
+		}
+		cookie := a.settings.qqCookie()
+		a.searchQQ = searchExternalState{query: q, loading: true}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			res, err := searchQQTracks(ctx, cookie, q, 40)
+			searchPost(a, func() {
+				if gen != a.searchGen || account != a.accountGen || a.quitting {
+					return
+				}
+				a.searchQQ.loading = false
+				a.searchQQ.loaded = true
+				a.searchQQ.tracks = res
+				if err != nil {
+					a.searchQQ.err = "QQ 音乐搜索失败，请稍后再试"
+				}
+			})
+		}()
+	}
 }
