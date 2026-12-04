@@ -1102,3 +1102,58 @@ func SearchQQSongMIDs(ctx context.Context, cookie string, t Track) []string {
 	}
 	return nil
 }
+
+// QQDailyRecommend fetches QQ Music's daily recommended songs ("猜你喜欢",
+// radio id 99 via pf.radiosvr / GetRadiosonglist; personalized when cookie is
+// authenticated, public daily picks otherwise).
+func QQDailyRecommend(ctx context.Context, cookie string) ([]Track, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	uin := cmp.Or(ParseQQCookieUIN(cookie), "0")
+	payload := map[string]any{
+		"comm": map[string]any{
+			"ct":  "19",
+			"cv":  "1859",
+			"uin": uin,
+		},
+		"req": map[string]any{
+			"module": "pf.radiosvr",
+			"method": "GetRadiosonglist",
+			"param": map[string]any{
+				"id":        99,
+				"firstplay": 1,
+				"num":       30,
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Req struct {
+			Code int `json:"code"`
+			Data struct {
+				TrackList []qqRawSong `json:"track_list"`
+			} `json:"data"`
+		} `json:"req"`
+	}
+	if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, body, &res); err != nil {
+		return nil, err
+	}
+	if res.Req.Code != 0 {
+		return nil, fmt.Errorf("qq daily recommend: code %d", res.Req.Code)
+	}
+	out := make([]Track, 0, len(res.Req.Data.TrackList))
+	seen := map[string]bool{}
+	for _, raw := range res.Req.Data.TrackList {
+		mid := strings.TrimSpace(raw.MID)
+		if mid == "" || seen[mid] {
+			continue
+		}
+		seen[mid] = true
+		out = append(out, raw.toPlaylistTrack().ToTrack())
+	}
+	return out, nil
+}
