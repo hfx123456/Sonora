@@ -405,6 +405,68 @@ func (a *app) resizeFusion() {
 	a.fusion.placing = false
 }
 
+func (a *app) ensureFusionWindow(mode string) {
+	if a.win == nil || mode == "" {
+		return
+	}
+	displays := fusionDisplays()
+	display := mygo.Screen.PrimaryDisplay()
+	if len(displays) > 0 {
+		display = displays[0]
+		for _, d := range displays {
+			if d.Primary {
+				display = d
+				break
+			}
+		}
+	}
+	width, height := a.fusionWindowSize()
+	if display.WorkArea.Width > 32 {
+		width = min(width, display.WorkArea.Width-32)
+	} else if display.Bounds.Width > 32 {
+		width = min(width, display.Bounds.Width-32)
+	}
+	x, y := display.WorkArea.X+(display.WorkArea.Width-width)/2, display.WorkArea.Y+display.WorkArea.Height-height-42
+	if mode == "capsule" {
+		x, y = display.Bounds.X+(display.Bounds.Width-width)/2, display.Bounds.Y
+	}
+	if saved, ok := a.settings.FusionPositions[mode]; ok {
+		if restored, ok := fusionRestoreBounds(saved, width, height, mode, a.settings.FusionFloatingIsland, displays); ok {
+			x, y, width, height = restored.X, restored.Y, restored.Width, restored.Height
+		}
+	}
+	a.fusion.mode = mode
+	if a.fusion.win == nil {
+		w := mygo.NewWindow(mygo.WindowOptions{Title: appName + " 歌词", Hidden: true, Frameless: true, Transparent: true, DisableShadow: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true, Width: width, Height: height, X: x, Y: y, Content: ui.View(a.fusionOverlay)})
+		a.fusion.win = w
+		w.OnClose(func(event *mygo.CloseEvent) {
+			if !a.quitting && a.fusion.win == w {
+				event.PreventDefault()
+				a.setFusionMode("")
+			}
+		})
+		w.OnMove(a.onFusionMove)
+		if !a.fusion.displaysWatched {
+			a.fusion.displaysWatched = true
+			mygo.Screen.OnDisplaysChanged(func() { a.resizeFusion() })
+		}
+	}
+	a.fusion.placing = true
+	a.fusion.win.SetBounds(mygo.Rectangle{X: x, Y: y, Width: width, Height: height})
+	a.fusion.placing = false
+	a.fusion.win.SetOpacity(1)
+	a.fusion.win.SetIgnoreMouseEvents(a.settings.FusionLocked)
+}
+
+func (a *app) closeFusionWindow() {
+	if w := a.fusion.win; w != nil {
+		a.keepFusionPosition()
+		a.fusion.win = nil
+		w.Close()
+	}
+	a.fusion.background.release()
+}
+
 func (a *app) setFusionMode(mode string) {
 	if mode != "desktop" && mode != "capsule" {
 		mode = ""
@@ -414,56 +476,12 @@ func (a *app) setFusionMode(mode string) {
 	a.settings.FusionMode = mode
 	if a.win != nil {
 		if mode == "" {
-			if a.fusion.win != nil {
-				a.fusion.win.Hide()
-			}
+			a.closeFusionWindow()
 		} else {
-			displays := fusionDisplays()
-			display := mygo.Screen.PrimaryDisplay()
-			if len(displays) > 0 {
-				display = displays[0]
-				for _, d := range displays {
-					if d.Primary {
-						display = d
-						break
-					}
-				}
-			}
-			width, height := a.fusionWindowSize()
-			if display.WorkArea.Width > 32 {
-				width = min(width, display.WorkArea.Width-32)
-			} else if display.Bounds.Width > 32 {
-				width = min(width, display.Bounds.Width-32)
-			}
-			x, y := display.WorkArea.X+(display.WorkArea.Width-width)/2, display.WorkArea.Y+display.WorkArea.Height-height-42
-			if mode == "capsule" {
-				x, y = display.Bounds.X+(display.Bounds.Width-width)/2, display.Bounds.Y
-			}
-			if saved, ok := a.settings.FusionPositions[mode]; ok {
-				if restored, ok := fusionRestoreBounds(saved, width, height, mode, a.settings.FusionFloatingIsland, displays); ok {
-					x, y, width, height = restored.X, restored.Y, restored.Width, restored.Height
-				}
-			}
-			a.fusion.mode = mode
 			a.fusion.pauseHidden = false
 			a.fusion.manualShow = !a.pl.Playing()
-			if a.fusion.win == nil {
-				a.fusion.win = mygo.NewWindow(mygo.WindowOptions{Title: appName + " 歌词", Hidden: true, Frameless: true, Transparent: true, DisableShadow: true, DisableResize: true, AlwaysOnTop: true, SkipTaskbar: true, Width: width, Height: height, X: x, Y: y, Content: ui.View(a.fusionOverlay)})
-				a.fusion.win.OnClose(func(event *mygo.CloseEvent) {
-					if !a.quitting {
-						event.PreventDefault()
-						a.setFusionMode("")
-					}
-				})
-				a.fusion.win.OnMove(a.onFusionMove)
-				mygo.Screen.OnDisplaysChanged(func() { a.resizeFusion() })
-			}
-			a.fusion.placing = true
-			a.fusion.win.SetBounds(mygo.Rectangle{X: x, Y: y, Width: width, Height: height})
-			a.fusion.placing = false
-			a.fusion.win.SetOpacity(1)
-			a.fusion.win.SetIgnoreMouseEvents(a.settings.FusionLocked)
-			if !a.fusion.captureOnly {
+			a.ensureFusionWindow(mode)
+			if !a.fusion.captureOnly && a.fusion.win != nil {
 				a.fusion.win.ShowInactive()
 			}
 		}

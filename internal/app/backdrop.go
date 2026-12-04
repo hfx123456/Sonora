@@ -129,6 +129,16 @@ type backdropCache struct {
 	last    time.Time
 }
 
+// release drops the cached GPU canvas and software flow buffers when Now
+// Playing is closed or the window hides.
+func (bd *backdropCache) release() {
+	bd.canvas = nil
+	bd.mesh = flowTexture{}
+	bd.image = nil
+	bd.before = nil
+	bd.art = nil
+}
+
 // backdrop paints the backdrop behind Now Playing, still, fog, or flow.
 func (a *app) backdrop(c *ui.Context, art *artwork, tint ui.Color) {
 	pl := a.pl

@@ -43,6 +43,7 @@ type fusionState struct {
 	captureOnly     bool
 	pauseHidden     bool
 	manualShow      bool
+	displaysWatched bool
 	capsuleW        float32
 	capsuleH        float32
 	measure         fusionLineMeasure
@@ -409,6 +410,9 @@ func (a *app) syncFusionVisibility() {
 	} else if a.fusion.manualShow {
 		if a.fusion.pauseHidden {
 			a.fusion.pauseHidden = false
+			if a.fusion.win == nil && a.win != nil {
+				a.ensureFusionWindow(a.settings.FusionMode)
+			}
 			if a.fusion.win != nil {
 				a.fusion.win.ShowInactive()
 			}
@@ -424,6 +428,10 @@ func (a *app) syncFusionVisibility() {
 	a.fusion.pauseHidden = !playing
 	if !playing {
 		a.fusion.hoverGeneration++
+	}
+	if playing && a.fusion.win == nil && a.win != nil {
+		a.ensureFusionWindow(a.settings.FusionMode)
+		a.ensureFusion(false)
 	}
 	if a.fusion.win == nil {
 		return

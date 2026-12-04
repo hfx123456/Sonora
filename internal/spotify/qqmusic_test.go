@@ -179,3 +179,51 @@ func TestQQSongMediaFallsBackToBackupSIPNode(t *testing.T) {
 		t.Fatalf("hits = (primary:%d, backup:%d), want (1, 1)", primaryHits, backupHits)
 	}
 }
+
+// SearchQQTracks prefers DoSearchForQQMusicMobile and falls back to signed musics.fcg when mobile search returns empty or error.
+func TestSearchQQTracksMobilePrimaryAndDesktopFallback(t *testing.T) {
+	var mobileHits, desktopHits int
+	mobileFail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cgi-bin/musicu.fcg":
+			mobileHits++
+			if mobileFail {
+				_, _ = w.Write([]byte(`{"code":0,"req":{"code":2001,"data":{"body":{"item_song":[]}}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"req":{"code":0,"data":{"body":{"item_song":[{"id":1,"mid":"00mob","name":"发如雪","interval":299,"singer":[{"name":"周杰伦"}],"album":{"mid":"00alb","name":"十一月的萧邦"}}]}}}}`))
+		case "/cgi-bin/musics.fcg":
+			desktopHits++
+			sign := r.URL.Query().Get("sign")
+			if !strings.HasPrefix(sign, "zzc") || len(sign) < 20 {
+				t.Errorf("invalid zzc sign: %q", sign)
+			}
+			_, _ = w.Write([]byte(`{"code":0,"req":{"code":0,"data":{"body":{"song":{"list":[{"id":2,"mid":"00dsk","name":"晴天","interval":269,"singer":[{"name":"周杰伦"}],"album":{"mid":"00alb2","name":"叶惠美"}}]}}}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	prevU := qqMusicUBase
+	qqMusicUBase = srv.URL
+	defer func() { qqMusicUBase = prevU }()
+
+	tracks, err := SearchQQTracks(context.Background(), "uin=o123456; qqmusic_key=stale", "周杰伦", 10)
+	if err != nil || len(tracks) != 1 || tracks[0].QQMusicMID() != "00mob" {
+		t.Fatalf("mobile primary = (%+v, %v)", tracks, err)
+	}
+	if mobileHits != 1 || desktopHits != 0 {
+		t.Fatalf("expected only mobile call, got mobile=%d desktop=%d", mobileHits, desktopHits)
+	}
+
+	mobileFail = true
+	tracks, err = SearchQQTracks(context.Background(), "uin=o123456; qqmusic_key=stale", "周杰伦", 10)
+	if err != nil || len(tracks) != 1 || tracks[0].QQMusicMID() != "00dsk" {
+		t.Fatalf("desktop fallback = (%+v, %v)", tracks, err)
+	}
+	if mobileHits != 2 || desktopHits != 1 {
+		t.Fatalf("expected mobile+desktop fallback, got mobile=%d desktop=%d", mobileHits, desktopHits)
+	}
+}

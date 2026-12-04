@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"runtime/debug"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -204,6 +205,7 @@ func (a *app) finishSplash() {
 	if w := a.splash.win; w != nil {
 		a.splash.win = nil
 		w.Close()
+		time.AfterFunc(time.Second, func() { debug.FreeOSMemory() })
 	}
 }
 

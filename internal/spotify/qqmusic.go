@@ -5,6 +5,9 @@ import (
 	"cmp"
 	"compress/zlib"
 	"context"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -919,6 +922,156 @@ func QQMusicLyricsByMID(mid string) (synced, translation, plain string, err erro
 	return "", "", lrc, nil
 }
 
+// qqMusicSign computes the zzc request signature expected by musics.fcg.
+func qqMusicSign(payload []byte) string {
+	h := sha1.Sum(payload)
+	hexStr := strings.ToUpper(hex.EncodeToString(h[:]))
+	p1 := [...]int{23, 14, 6, 36, 16, 40, 7, 19}
+	p2 := [...]int{16, 1, 32, 12, 19, 27, 8, 5}
+	scramble := [...]byte{89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121, 179}
+	var head, tail strings.Builder
+	for _, i := range p1 {
+		if i < len(hexStr) {
+			head.WriteByte(hexStr[i])
+		}
+	}
+	for _, i := range p2 {
+		if i < len(hexStr) {
+			tail.WriteByte(hexStr[i])
+		}
+	}
+	var mid [20]byte
+	for i := range mid {
+		mid[i] = h[i] ^ scramble[i]
+	}
+	b64 := base64.StdEncoding.EncodeToString(mid[:])
+	b64 = strings.NewReplacer("+", "", "/", "", "=", "").Replace(b64)
+	return strings.ToLower("zzc" + head.String() + b64 + tail.String())
+}
+
+func qqSearchSongsMobile(ctx context.Context, query string, limit int) ([]qqRawSong, int, error) {
+	payload := map[string]any{
+		"comm": map[string]string{
+			"ct":             "11",
+			"v":              "20080508",
+			"tmeLoginType":   "0",
+			"tmeLoginMethod": "0",
+		},
+		"req": map[string]any{
+			"module": "music.search.SearchCgiService",
+			"method": "DoSearchForQQMusicMobile",
+			"param": map[string]any{
+				"query":        query,
+				"highlight":    0,
+				"searchid":     "",
+				"sub_searchid": 0,
+				"search_type":  0,
+				"nqc_flag":     0,
+				"sin":          0,
+				"ein":          limit,
+				"page_num":     1,
+				"num_per_page": limit,
+				"cat":          2,
+				"grp":          1,
+				"remoteplace":  "",
+				"from":         "",
+				"multi_zhida":  1,
+				"sem":          0,
+				"related_data": "",
+				"ambi_data":    "",
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, err
+	}
+	var res struct {
+		Req struct {
+			Code int `json:"code"`
+			Data struct {
+				Body struct {
+					ItemSong []qqRawSong `json:"item_song"`
+				} `json:"body"`
+			} `json:"data"`
+		} `json:"req"`
+	}
+	// DoSearchForQQMusicMobile avoids desktop anti-bot code 2001 rejections
+	// and does not require a user cookie.
+	if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", "", body, &res); err != nil {
+		return nil, 0, err
+	}
+	return res.Req.Data.Body.ItemSong, res.Req.Code, nil
+}
+
+func qqSearchSongsDesktop(ctx context.Context, cookie, query string, limit int) ([]qqRawSong, int, error) {
+	var uin int64
+	if rawUIN := ParseQQCookieUIN(cookie); rawUIN != "" {
+		uin, _ = strconv.ParseInt(rawUIN, 10, 64)
+	}
+	payload := map[string]any{
+		"comm": map[string]any{
+			"ct":  19,
+			"cv":  1859,
+			"uin": uin,
+		},
+		"req": map[string]any{
+			"module": "music.search.SearchCgiService",
+			"method": "DoSearchForQQMusicDesktop",
+			"param": map[string]any{
+				"grp":          1,
+				"query":        query,
+				"page_num":     1,
+				"num_per_page": limit,
+				"search_type":  0,
+			},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, 0, err
+	}
+	var res struct {
+		Req struct {
+			Code int `json:"code"`
+			Data struct {
+				Body struct {
+					Song struct {
+						List []qqRawSong `json:"list"`
+					} `json:"song"`
+				} `json:"body"`
+			} `json:"data"`
+		} `json:"req"`
+	}
+	endpoint := qqMusicUBase + "/cgi-bin/musics.fcg?sign=" + qqMusicSign(body)
+	if err := qqDo(ctx, http.MethodPost, endpoint, cookie, body, &res); err != nil {
+		return nil, 0, err
+	}
+	return res.Req.Data.Body.Song.List, res.Req.Code, nil
+}
+
+func qqSearchSongs(ctx context.Context, cookie, query string, limit int) ([]qqRawSong, error) {
+	// Prefer DoSearchForQQMusicMobile: DoSearchForQQMusicDesktop frequently
+	// triggers anti-bot code 2001 even when signed.
+	if list, code, err := qqSearchSongsMobile(ctx, query, limit); err == nil && code == 0 && len(list) > 0 {
+		return list, nil
+	}
+	// Fallback to signed desktop search (anonymous first to avoid stale cookie 2001).
+	list, code, err := qqSearchSongsDesktop(ctx, "", query, limit)
+	if err == nil && code == 0 {
+		return list, nil
+	}
+	if strings.TrimSpace(cookie) != "" {
+		if list2, code2, err2 := qqSearchSongsDesktop(ctx, cookie, query, limit); err2 == nil && code2 == 0 {
+			return list2, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("QQ 音乐搜索失败 (%d)", code)
+}
+
 // SearchQQTracks searches QQ Music for songs matching query and returns Track
 // values compatible with Sonora's track rows and direct QQ Music playback.
 func SearchQQTracks(ctx context.Context, cookie, query string, limit int) ([]Track, error) {
@@ -935,50 +1088,13 @@ func SearchQQTracks(ctx context.Context, cookie, query string, limit int) ([]Tra
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	uin := cmp.Or(ParseQQCookieUIN(cookie), "0")
-	payload := map[string]any{
-		"comm": map[string]any{
-			"ct":  "19",
-			"cv":  "1859",
-			"uin": uin,
-		},
-		"req": map[string]any{
-			"module": "music.search.SearchCgiService",
-			"method": "DoSearchForQQMusicDesktop",
-			"param": map[string]any{
-				"grp":          1,
-				"query":        q,
-				"page_num":     1,
-				"num_per_page": limit,
-				"search_type":  0,
-			},
-		},
-	}
-	body, err := json.Marshal(payload)
+	list, err := qqSearchSongs(ctx, cookie, q, limit)
 	if err != nil {
 		return nil, err
 	}
-	var res struct {
-		Req struct {
-			Code int `json:"code"`
-			Data struct {
-				Body struct {
-					Song struct {
-						List []qqRawSong `json:"list"`
-					} `json:"song"`
-				} `json:"body"`
-			} `json:"data"`
-		} `json:"req"`
-	}
-	if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, body, &res); err != nil {
-		return nil, err
-	}
-	if res.Req.Code != 0 {
-		return nil, fmt.Errorf("QQ 音乐搜索失败 (%d)", res.Req.Code)
-	}
-	out := make([]Track, 0, len(res.Req.Data.Body.Song.List))
-	seen := make(map[string]bool, len(res.Req.Data.Body.Song.List))
-	for _, raw := range res.Req.Data.Body.Song.List {
+	out := make([]Track, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, raw := range list {
 		mid := strings.TrimSpace(raw.MID)
 		if mid == "" || seen[mid] {
 			continue
@@ -1019,47 +1135,13 @@ func SearchQQSongMIDs(ctx context.Context, cookie string, t Track) []string {
 	queries = append(queries, simplifiedTitle)
 
 	searchOnce := func(query string) []string {
-		uin := cmp.Or(ParseQQCookieUIN(cookie), "0")
-		payload := map[string]any{
-			"comm": map[string]any{
-				"ct":  "19",
-				"cv":  "1859",
-				"uin": uin,
-			},
-			"req": map[string]any{
-				"module": "music.search.SearchCgiService",
-				"method": "DoSearchForQQMusicDesktop",
-				"param": map[string]any{
-					"grp":          1,
-					"query":        query,
-					"page_num":     1,
-					"num_per_page": 10,
-					"search_type":  0,
-				},
-			},
-		}
-		body, err := json.Marshal(payload)
-		if err != nil {
+		list, err := qqSearchSongs(ctx, cookie, query, 10)
+		if err != nil || len(list) == 0 {
 			return nil
 		}
-		var res struct {
-			Req struct {
-				Code int `json:"code"`
-				Data struct {
-					Body struct {
-						Song struct {
-							List []qqRawSong `json:"list"`
-						} `json:"song"`
-					} `json:"body"`
-				} `json:"data"`
-			} `json:"req"`
-		}
-		if err := qqDo(ctx, http.MethodPost, qqMusicUBase+"/cgi-bin/musicu.fcg", cookie, body, &res); err != nil || res.Req.Code != 0 {
-			return nil
-		}
-		candidates := make([]Track, 0, len(res.Req.Data.Body.Song.List))
-		midByID := make(map[string]string, len(res.Req.Data.Body.Song.List))
-		for _, raw := range res.Req.Data.Body.Song.List {
+		candidates := make([]Track, 0, len(list))
+		midByID := make(map[string]string, len(list))
+		for _, raw := range list {
 			mid := strings.TrimSpace(raw.MID)
 			if mid == "" {
 				continue

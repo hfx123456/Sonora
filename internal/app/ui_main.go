@@ -791,6 +791,10 @@ func (a *app) playPlaylistTrack(pl *spotify.Playlist, tracks []spotify.Track, in
 }
 
 func (a *app) requestPlaylist(id string, thenPlay, refresh bool) {
+	a.requestPlaylistMode(id, thenPlay, refresh, false)
+}
+
+func (a *app) requestPlaylistMode(id string, thenPlay, refresh, background bool) {
 	if spotify.IsHybridPlaylistID(id) {
 		a.refreshHybridPlaylists()
 		if pl := a.playlists[id]; pl != nil {
@@ -846,7 +850,7 @@ func (a *app) requestPlaylist(id string, thenPlay, refresh bool) {
 		user = a.profile.UserID
 	}
 	root, generation, epoch, fetch := a.playlistCacheRoot, a.accountGen, accountEpoch(), playlistDetail
-	showCached := a.playlists[id] == nil
+	showCached := a.playlists[id] == nil && (!background || id == spotify.LikedURI || (a.route.page == pagePlaylist && a.route.playlist == id))
 	go func() {
 		var cached *playlistSnapshot
 		if showCached {
@@ -876,10 +880,17 @@ func (a *app) requestPlaylist(id string, thenPlay, refresh bool) {
 			}
 			playNow := a.plThenPlay[id]
 			delete(a.plThenPlay, id)
-			a.receivePlaylist(id, pl, err, playNow, asked)
+			// Background disk-cache sync does not pin unopened playlists in RAM;
+			// opening one later loads its freshly written snapshot from disk.
+			keepInMemory := !background || playNow || id == spotify.LikedURI || a.playlists[id] != nil || (a.route.page == pagePlaylist && a.route.playlist == id)
+			if keepInMemory {
+				a.receivePlaylist(id, pl, err, playNow, asked)
+			} else {
+				delete(a.loadingPl, id)
+			}
 			if a.plRefreshAgain[id] {
 				delete(a.plRefreshAgain, id)
-				a.requestPlaylist(id, false, true)
+				a.requestPlaylistMode(id, false, true, background)
 				return
 			}
 			a.playlistSync.complete(id, time.Now())
@@ -1096,6 +1107,7 @@ func (a *app) loadSearchTab(tab searchSource) {
 				a.searchQQ.loaded = true
 				a.searchQQ.tracks = res
 				if err != nil {
+					log.Printf("qq search %q: %v", q, err)
 					a.searchQQ.err = "QQ 音乐搜索失败，请稍后再试"
 				}
 			})

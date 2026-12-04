@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,21 +48,65 @@ type artCache struct {
 }
 
 // artKeep is how long a cover not asked for stays: the pages scrolled
-// through over a session show thousands.
-const artKeep = 5 * time.Minute
+// through over a session show thousands, and covers are cached on disk.
+const (
+	artKeep       = 2 * time.Minute
+	artMaxEntries = 128
+)
 
 func newArtCache(post func(func())) *artCache {
-	return &artCache{art: map[string]*artwork{}, busy: map[string]bool{}, sem: make(chan struct{}, 8), post: post, now: time.Now, swept: time.Now()}
+	return &artCache{art: map[string]*artwork{}, busy: map[string]bool{}, sem: make(chan struct{}, 4), post: post, now: time.Now, swept: time.Now()}
 }
 
-// sweep drops the covers not asked for in artKeep, once a minute.
+// sweep drops covers not asked for in artKeep and enforces artMaxEntries,
+// keeping covers recently shown so visible cards do not thrash.
 func (c *artCache) sweep(now time.Time) {
-	if now.Sub(c.swept) < time.Minute {
+	if now.Sub(c.swept) < 30*time.Second && len(c.art) <= artMaxEntries {
 		return
 	}
 	c.swept = now
 	for key, a := range c.art {
 		if now.Sub(a.used) > artKeep {
+			delete(c.art, key)
+		}
+	}
+	if len(c.art) <= artMaxEntries {
+		return
+	}
+	type entry struct {
+		key  string
+		used time.Time
+	}
+	stale := make([]entry, 0, len(c.art))
+	for key, a := range c.art {
+		if now.Sub(a.used) >= 5*time.Second {
+			stale = append(stale, entry{key: key, used: a.used})
+		}
+	}
+	slices.SortFunc(stale, func(a, b entry) int { return a.used.Compare(b.used) })
+	for _, e := range stale {
+		if len(c.art) <= artMaxEntries {
+			break
+		}
+		delete(c.art, e.key)
+	}
+}
+
+// trim drops all cached covers except those matching keepURLs, used when
+// hiding the main window to the system tray.
+func (c *artCache) trim(keepURLs ...string) {
+	if c == nil || len(c.art) == 0 {
+		return
+	}
+	for key := range c.art {
+		keep := false
+		for _, u := range keepURLs {
+			if u != "" && strings.HasPrefix(key, u) {
+				keep = true
+				break
+			}
+		}
+		if !keep {
 			delete(c.art, key)
 		}
 	}
@@ -159,11 +204,14 @@ func decodeArt(b []byte, want int) (*ui.Bitmap, image.Image, error) {
 	}
 	if small := downscale(img, want); small != nil {
 		// Kept as a JPEG of its own, which the bitmap decodes again
-		// after dropping its pixels.
+		// after dropping its pixels. Clone trims bytes.Buffer slack so the
+		// bitmap's remake closure does not pin doubled buffer capacity.
 		var buf bytes.Buffer
-		if jpeg.Encode(&buf, small, &jpeg.Options{Quality: 92}) == nil {
-			img, b = small, buf.Bytes()
+		if jpeg.Encode(&buf, small, &jpeg.Options{Quality: 85}) == nil {
+			img, b = small, slices.Clone(buf.Bytes())
 		}
+	} else if cap(b) > len(b)+4096 {
+		b = slices.Clone(b)
 	}
 	bmp, err := ui.DecodeBitmap(b)
 	return bmp, img, err
@@ -181,7 +229,11 @@ func downscale(img image.Image, want int) *image.RGBA {
 		return nil
 	}
 	out := image.NewRGBA(image.Rect(0, 0, max(1, r.Dx()*want/long), max(1, r.Dy()*want/long)))
-	draw.CatmullRom.Scale(out, out.Bounds(), img, r, draw.Src, nil)
+	scaler := draw.CatmullRom
+	if want <= 240 {
+		scaler = draw.BiLinear
+	}
+	scaler.Scale(out, out.Bounds(), img, r, draw.Src, nil)
 	return out
 }
 

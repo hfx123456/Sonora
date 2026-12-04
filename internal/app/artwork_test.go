@@ -86,3 +86,37 @@ func TestArtCacheDropsUnusedCovers(t *testing.T) {
 		t.Error("dropped a cover asked for every minute")
 	}
 }
+
+// ArtCache evicts the oldest stale covers once the cache exceeds artMaxEntries while keeping covers used moments ago.
+func TestArtCacheEnforcesMaxEntries(t *testing.T) {
+	now := time.Unix(1e9, 0)
+	c := newArtCache(func(func()) {})
+	c.now, c.swept = func() time.Time { return now }, now
+	for i := range artMaxEntries + 20 {
+		key := "old-" + string(rune('a'+i%26)) + "-" + time.Duration(i).String()
+		c.art[key] = &artwork{used: now.Add(-time.Minute + time.Duration(i)*time.Millisecond)}
+	}
+	c.art["fresh"] = &artwork{used: now}
+	c.sweep(now)
+	if len(c.art) > artMaxEntries {
+		t.Fatalf("cache kept %d entries, want <= %d", len(c.art), artMaxEntries)
+	}
+	if _, ok := c.art["fresh"]; !ok {
+		t.Fatal("evicted a cover used in the current frame")
+	}
+}
+
+// Hiding to tray trims cached covers except those matching the kept URLs.
+func TestArtCacheTrimDropsUnused(t *testing.T) {
+	c := newArtCache(func(func()) {})
+	c.art["https://i.scdn.co/image/keep#600"] = &artwork{}
+	c.art["https://i.scdn.co/image/keep#600#backdrop"] = &artwork{}
+	c.art["https://i.scdn.co/image/drop#200"] = &artwork{}
+	c.trim("https://i.scdn.co/image/keep")
+	if len(c.art) != 2 {
+		t.Fatalf("kept %d entries, want 2", len(c.art))
+	}
+	if _, ok := c.art["https://i.scdn.co/image/drop#200"]; ok {
+		t.Fatal("trim left an unrelated cover in memory")
+	}
+}

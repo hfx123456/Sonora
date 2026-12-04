@@ -69,10 +69,14 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 	}
 	layer.AnimatePose(pose, npSpring)
 	if !open && settled || a.pl.Current() == nil {
-		// Closed: nothing to paint or click.
+		// Closed: nothing to paint or click. Release backdrop canvases so they
+		// do not stay resident in GPU/RAM while browsing the library.
 		layer.Invisible()
 		a.queueAt = -1
 		a.mvShown = false
+		a.npArt = nil
+		a.backdropCache.release()
+		a.fusion.background.release()
 		a.npCoverState.flung, a.npCoverState.off, a.npCoverState.swipe, a.npCoverState.enter = 0, ui.Point{}, 0, 0
 		return
 	}

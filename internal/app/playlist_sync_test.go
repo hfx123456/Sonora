@@ -95,3 +95,46 @@ func TestPlaylistSyncInactive(t *testing.T) {
 		}
 	}
 }
+
+// Background playlist syncing writes disk snapshots without pinning unopened playlists in memory.
+func TestPlaylistSyncBackgroundDoesNotPinUnopenedPlaylist(t *testing.T) {
+	origFetch := playlistDetail
+	defer func() { playlistDetail = origFetch }()
+
+	id := "spotify:playlist:bgonly"
+	playlistDetail = func(got string) (*spotify.Playlist, error) {
+		return &spotify.Playlist{
+			ID:   got,
+			Name: "Background List",
+			Tracks: []spotify.Track{
+				{ID: "t1", Name: "Track 1"},
+			},
+		}, nil
+	}
+
+	done := make(chan func(), 4)
+	a := newTestApp()
+	a.postHook = func(fn func()) { done <- fn }
+	a.playlistCacheRoot = t.TempDir()
+	a.mine = []spotify.Playlist{{ID: id, Name: "Background List"}}
+	a.playlistSync.complete(spotify.LikedURI, time.Now())
+
+	a.syncPlaylistCaches(time.Now())
+	select {
+	case fn := <-done:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("background playlist sync did not finish")
+	}
+
+	if a.playlists[id] != nil {
+		t.Fatal("background sync pinned an unopened playlist in memory")
+	}
+	if a.loadingPl[id] {
+		t.Fatal("background sync left loadingPl set")
+	}
+	snap := readPlaylistSnapshot(a.playlistCacheRoot, a.profile.UserID, id)
+	if snap == nil || snap.Playlist == nil || len(snap.Playlist.Tracks) != 1 {
+		t.Fatal("background sync did not save the playlist snapshot to disk")
+	}
+}

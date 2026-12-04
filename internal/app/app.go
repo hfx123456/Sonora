@@ -323,7 +323,9 @@ type app struct {
 	sessionTrack    string      // the track the session was last kept of
 	sessionGen      int         // incremented on clearSession to drop pending saves
 	fusionSaveTimer *time.Timer // debounces settings.save during floating window drag
-	homeFile        string      // where what the home page shows is kept, "" to keep none
+	homeFile        string        // where what the home page shows is kept, "" to keep none
+	postHook        func(func())  // test hook for a.post when no window exists
+	scavengerStop   chan struct{} // closed on quit to stop the idle memory scavenger
 	splash          splashState
 	mini            miniState
 }
@@ -360,6 +362,10 @@ func (a *app) setAccountSession(on bool) {
 // post runs fn on the main thread and redraws both windows. Without a
 // window, as in tests, it drops fn.
 func (a *app) post(fn func()) {
+	if a.postHook != nil {
+		a.postHook(fn)
+		return
+	}
 	if a.win == nil {
 		return
 	}
@@ -475,13 +481,13 @@ func Run() error {
 		}
 	}
 	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", strings.Join(wvArgs, " "))
-	// What decoding a page of covers takes goes back to the system after,
-	// rather than staying in the heap.
+	// Keep Go heap tight and return temporary cover/playlist burst pages to
+	// the OS promptly without thrashing GC during startup bursts.
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(160 << 20)
+		debug.SetMemoryLimit(112 << 20)
 	}
 	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(75)
+		debug.SetGCPercent(60)
 	}
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
@@ -596,9 +602,16 @@ func Run() error {
 			a.tray = a.newTray()
 		}
 		if a.settings.FusionMode != "" {
-			a.setFusionMode(a.settings.FusionMode)
-			a.fusion.manualShow = false
-			a.syncFusionVisibility()
+			if a.pl.Playing() {
+				a.setFusionMode(a.settings.FusionMode)
+			} else {
+				a.fusion.mode = a.settings.FusionMode
+				a.fusion.pauseHidden = true
+				a.fusion.manualShow = false
+			}
+		}
+		if shotHook == nil {
+			a.startMemoryScavenger()
 		}
 		if shotHook != nil {
 			shotHook(a)
@@ -621,6 +634,10 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		if a.scavengerStop != nil {
+			close(a.scavengerStop)
+			a.scavengerStop = nil
+		}
 		a.cancelCloudOAuth()
 		if a.splash.guard != nil {
 			a.splash.guard.Stop()
@@ -664,13 +681,49 @@ func Run() error {
 	return mygo.App.Run()
 }
 
-// trimIdleMemory returns unused Go heap pages to the OS when the window hides
-// to the system tray.
+// trimIdleMemory drops off-screen caches and returns unused Go heap pages to
+// the OS when the window hides to the system tray.
 func (a *app) trimIdleMemory() {
+	var keepCover string
+	if a.pl != nil {
+		if tr := a.pl.Current(); tr != nil {
+			keepCover = tr.Album.PicURL
+		}
+	}
+	a.art.trim(keepCover)
+	a.npArt = nil
+	a.backdropCache.release()
+	a.fusion.background.release()
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		runtime.GC()
 		debug.FreeOSMemory()
+	}()
+}
+
+// startMemoryScavenger periodically returns retained idle Go heap pages to the
+// OS after heavy browsing or cover-decoding bursts.
+func (a *app) startMemoryScavenger() {
+	if a.scavengerStop != nil {
+		return
+	}
+	stop := make(chan struct{})
+	a.scavengerStop = stop
+	go func() {
+		ticker := time.NewTicker(45 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				var ms runtime.MemStats
+				runtime.ReadMemStats(&ms)
+				if ms.HeapIdle > ms.HeapReleased && ms.HeapIdle-ms.HeapReleased > 8<<20 {
+					debug.FreeOSMemory()
+				}
+			}
+		}
 	}()
 }
 

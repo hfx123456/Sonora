@@ -112,5 +112,5 @@ func (a *app) startPlaylistSync() {
 		}
 		return
 	}
-	a.requestPlaylist(id, false, true)
+	a.requestPlaylistMode(id, false, true, true)
 }

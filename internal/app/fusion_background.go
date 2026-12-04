@@ -58,6 +58,11 @@ type fusionBackground struct {
 	drift    float64
 }
 
+func (b *fusionBackground) release() {
+	b.canvas = nil
+	b.image = nil
+}
+
 func (a *app) fusionBackdrop(c *ui.Context, art *artwork, tint ui.Color) {
 	still := c.Preferences().ReduceMotion
 	ui.Box(c).Absolute().Fill().PassThrough().Draw(func(painter *ui.Painter, bounds ui.Rect) {
