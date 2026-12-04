@@ -193,6 +193,10 @@ type app struct {
 	searchSpotifyLoaded bool
 	searchNetEase       searchExternalState
 	searchQQ            searchExternalState
+	dailyTab            searchSource
+	dailyNetEase        searchExternalState
+	dailyQQ             searchExternalState
+	dailyGen            uint64
 	results             []spotify.Track
 	found               []spotify.ArtistCard // the artists matching the search
 	searching           bool

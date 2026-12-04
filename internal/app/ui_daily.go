@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -12,12 +13,21 @@ import (
 	"vinyl/internal/spotify"
 )
 
+var (
+	fetchNetEaseDaily = spotify.NetEaseDailyRecommend
+	fetchQQDaily      = spotify.QQDailyRecommend
+)
+
 // dailyArt is the cover of the day's songs: their first cover, blurred,
 // with the date set large over it.
 func (a *app) dailyArt(c *ui.Context, now time.Time, size float32) {
+	a.dailyArtFor(c, now, size, a.daily)
+}
+
+func (a *app) dailyArtFor(c *ui.Context, now time.Time, size float32, songs []spotify.Track) {
 	var art *artwork
-	if len(a.daily) > 0 {
-		art = a.art.get(spotify.Sized(a.daily[0].Album.PicURL, 600), true)
+	if len(songs) > 0 {
+		art = a.art.get(spotify.Sized(songs[0].Album.PicURL, 600), true)
 	}
 	radius := size * 0.07
 	box := ui.Box(c).Size(size, size).Radius(radius).Background(ui.Hex("#3a3a40")).
@@ -473,51 +483,229 @@ func (a *app) dailyBlurb() string {
 	return "根据你的音乐口味生成，每天 6:00 更新"
 }
 
-func (a *app) dailyPage(c *ui.Context) {
-	loading := len(a.daily) == 0
-	if loading && !a.homeLoading {
-		// The day's songs are the listener's own mix: Spotify makes none
-		// for a visitor, so signed out the page asks who is listening.
-		if a.profile == nil {
-			a.centered(c, "登录后每天都有为你挑的歌", a.openLogin)
-			return
-		}
-		a.centered(c, "暂时没有推荐", a.loadHome)
+func (a *app) chooseDailyTab(src searchSource) {
+	if a.dailyTab != src {
+		a.dailyTab = src
+	}
+	if src == searchSourceNetEase && !a.dailyNetEase.loaded && !a.dailyNetEase.loading {
+		a.loadDailyExternal(src, false)
+	} else if src == searchSourceQQ && !a.dailyQQ.loaded && !a.dailyQQ.loading {
+		a.loadDailyExternal(src, false)
+	}
+	a.redraw()
+}
+
+func (a *app) loadDailyExternal(src searchSource, force bool) {
+	var st *searchExternalState
+	switch src {
+	case searchSourceNetEase:
+		st = &a.dailyNetEase
+	case searchSourceQQ:
+		st = &a.dailyQQ
+	default:
 		return
 	}
+	if st.loading || (st.loaded && !force) {
+		return
+	}
+	a.dailyGen++
+	gen := a.dailyGen
+	st.loading = true
+	st.err = ""
+	neCookie := a.neteasePlaybackCookie()
+	qqCookie := a.qqPlaybackCookie()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var (
+			tracks []spotify.Track
+			err    error
+		)
+		if src == searchSourceNetEase {
+			tracks, err = fetchNetEaseDaily(ctx, neCookie)
+		} else {
+			tracks, err = fetchQQDaily(ctx, qqCookie)
+		}
+		searchPost(a, func() {
+			if a.quitting || gen != a.dailyGen {
+				return
+			}
+			st.loading = false
+			st.loaded = true
+			if err != nil {
+				st.err = "每日推荐加载失败，请重试"
+				if src == searchSourceNetEase {
+					st.err = "网易云每日推荐加载失败，请重试"
+				} else {
+					st.err = "QQ 音乐每日推荐加载失败，请重试"
+				}
+			} else {
+				st.tracks = tracks
+				st.err = ""
+			}
+			a.redraw()
+		})
+	}()
+}
+
+func (a *app) dailySourceChips(c *ui.Context) {
+	p := a.pal
+	order := a.settings.orderedSearchSources()
+	ui.Row(c.Key("daily-source-tabs")).Gap(8).AlignItems(ui.Center).Padding(0, 0, 18, 0).Children(func() {
+		for _, src := range order {
+			tabSrc := src
+			active := a.dailyTab == tabSrc
+			label := searchSourceLabel(tabSrc)
+			b := ui.ButtonBase(c.Key("daily-tab-"+searchSourceKey(tabSrc))).Height(32).PaddingX(16).Radius(16).Center().
+				FocusRing(false).Cursor(ui.CursorPointer).Label(label)
+			bg, fg := p.text.Alpha(0.08), p.text
+			switch {
+			case active:
+				bg, fg = p.text, p.bg
+			case b.Hovered():
+				bg = p.text.Alpha(0.13)
+			}
+			if a.glassEnabled() && !active {
+				b.Material(a.liquidGlass(true, ui.Color{}))
+			} else {
+				b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 140 * time.Millisecond}))
+			}
+			b.Children(func() {
+				w := 500
+				if active {
+					w = 600
+				}
+				ui.Text(c, label).FontSize(13).FontWeight(w).TextColor(fg).SingleLine()
+			})
+			if b.Clicked() {
+				a.chooseDailyTab(tabSrc)
+			}
+		}
+	})
+}
+
+func (a *app) dailyTabBlurb(src searchSource) string {
+	switch src {
+	case searchSourceNetEase:
+		if a.neteasePlaybackCookie() != "" {
+			return "网易云音乐每日歌曲推荐 · 根据你的口味生成"
+		}
+		return "网易云音乐每日推荐 · 在设置登录网易云账号后按口味定制"
+	case searchSourceQQ:
+		if a.qqPlaybackCookie() != "" {
+			return "QQ 音乐猜你喜欢 · 根据你的口味推荐"
+		}
+		return "QQ 音乐每日推荐 · 在设置登录 QQ 音乐账号后按口味定制"
+	default:
+		return a.dailyBlurb()
+	}
+}
+
+func (a *app) dailyPage(c *ui.Context) {
 	now := c.Now()
-	songs := a.daily
 	s := a.pageShimmer(c)
+
+	var (
+		songs      []spotify.Track
+		loading    bool
+		emptyMsg   string
+		retry      func()
+		contextURI string
+	)
+	switch a.dailyTab {
+	case searchSourceNetEase:
+		songs = a.dailyNetEase.tracks
+		loading = a.dailyNetEase.loading || (!a.dailyNetEase.loaded && len(songs) == 0)
+		if !a.dailyNetEase.loaded && !a.dailyNetEase.loading {
+			a.loadDailyExternal(searchSourceNetEase, false)
+			loading = true
+		}
+		emptyMsg = a.dailyNetEase.err
+		if emptyMsg == "" {
+			emptyMsg = "暂时没有网易云每日推荐"
+		}
+		retry = func() { a.loadDailyExternal(searchSourceNetEase, true) }
+	case searchSourceQQ:
+		songs = a.dailyQQ.tracks
+		loading = a.dailyQQ.loading || (!a.dailyQQ.loaded && len(songs) == 0)
+		if !a.dailyQQ.loaded && !a.dailyQQ.loading {
+			a.loadDailyExternal(searchSourceQQ, false)
+			loading = true
+		}
+		emptyMsg = a.dailyQQ.err
+		if emptyMsg == "" {
+			emptyMsg = "暂时没有 QQ 音乐每日推荐"
+		}
+		retry = func() { a.loadDailyExternal(searchSourceQQ, true) }
+	default:
+		songs = a.daily
+		loading = len(songs) == 0 && a.homeLoading
+		contextURI = a.dailyURI
+		if len(songs) == 0 && !a.homeLoading {
+			if a.profile == nil {
+				emptyMsg = "登录后每天都有为你挑的歌"
+				retry = a.openLogin
+			} else {
+				emptyMsg = "暂时没有推荐"
+				retry = a.loadHome
+			}
+		}
+	}
+
 	header := func(c *ui.Context) {
 		p := a.pal
-		ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
-			a.dailyArt(c, now, 212)
-			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, "每日推荐").FontSize(12).FontWeight(600).TextColor(p.accent)
-				ui.Text(c, "每日歌曲推荐").FontSize(30).FontWeight(800).LetterSpacing(-0.6)
-				if loading {
-					s.text(c, 13, 1.3).Width(240)
+		ui.Column(c).Children(func() {
+			a.dailySourceChips(c)
+			ui.Row(c).Gap(28).AlignItems(ui.End).Padding(0, 0, 26, 0).Children(func() {
+				a.dailyArtFor(c, now, 212, songs)
+				ui.Column(c).Gap(8).Children(func() {
+					tag := "每日推荐"
+					if a.dailyTab != searchSourceSpotify {
+						tag = searchSourceLabel(a.dailyTab) + " · 每日推荐"
+					}
+					ui.Text(c, tag).FontSize(12).FontWeight(600).TextColor(p.accent)
+					ui.Text(c, "每日歌曲推荐").FontSize(30).FontWeight(800).LetterSpacing(-0.6)
+					if loading {
+						s.text(c, 13, 1.3).Width(240)
+						ui.Row(c).Gap(10).Margin(8, 0, 0, 0).Children(func() {
+							s.bone(c, 18).Size(112, 36)
+							s.bone(c, 18).Size(112, 36)
+						})
+						return
+					}
+					if len(songs) == 0 {
+						ui.Text(c, a.dailyTabBlurb(a.dailyTab)).FontSize(13).TextColor(p.muted)
+						return
+					}
+					ui.Text(c, fmt.Sprintf("%d 首 · %s", len(songs), a.dailyTabBlurb(a.dailyTab))).FontSize(13).TextColor(p.muted)
 					ui.Row(c).Gap(10).Margin(8, 0, 0, 0).Children(func() {
-						s.bone(c, 18).Size(112, 36)
-						s.bone(c, 18).Size(112, 36)
+						if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
+							a.playQueueWithContext(songs, firstPlayable(songs), contextURI)
+						}
+						if a.secondaryPillButton(c.Key("shuffle"), iconShuffle, "随机播放").Clicked() {
+							a.enableShuffle()
+							a.playQueueWithContext(songs, randomPlayable(songs), contextURI)
+						}
+						if a.dailyTab != searchSourceSpotify {
+							if a.secondaryPillButton(c.Key("refresh"), iconRepeat, "换一批").Clicked() {
+								a.loadDailyExternal(a.dailyTab, true)
+							}
+						}
 					})
-					return
-				}
-				ui.Text(c, fmt.Sprintf("%d 首 · %s", len(songs), a.dailyBlurb())).FontSize(13).TextColor(p.muted)
-				ui.Row(c).Gap(10).Margin(8, 0, 0, 0).Children(func() {
-					if pillButton(c.Key("play"), iconPlay, "播放全部", p.accent, p.onAccent).Clicked() {
-						a.playQueueWithContext(songs, firstPlayable(songs), a.dailyURI)
-					}
-					if a.secondaryPillButton(c.Key("shuffle"), iconShuffle, "随机播放").Clicked() {
-						a.enableShuffle()
-						a.playQueueWithContext(songs, randomPlayable(songs), a.dailyURI)
-					}
 				})
 			})
 		})
 	}
 	if loading {
 		a.trackSkeleton(c, s, true, header)
+		return
+	}
+	if len(songs) == 0 {
+		top, bottom := a.insets(c)
+		ui.Column(c).Grow(1).Padding(top+pageGap, pagePad, bottom, pagePad).Children(func() {
+			a.dailySourceChips(c)
+			a.centered(c, emptyMsg, retry)
+		})
 		return
 	}
 	a.trackRows(c, songs, a.settings.PlaylistTrackCovers, header, nil)

@@ -774,6 +774,11 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 			r   route
 			tab searchSource
 		}{a.route, a.searchTab}
+	} else if a.route.page == pageDaily {
+		listKey = struct {
+			r   route
+			tab searchSource
+		}{a.route, a.dailyTab}
 	}
 	return ui.List(c.Key(listKey), &a.trackList, n, func(i int) {
 		if i == 0 {

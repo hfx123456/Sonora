@@ -467,3 +467,52 @@ func MatchCandidateForNetEase(want NetEasePlaylistTrack, candidates []Track, req
 func NetEaseSearchQueries(t NetEasePlaylistTrack) []string {
 	return ExternalSearchQueries(t.ToExternalQuery())
 }
+
+// NetEaseDailyRecommend fetches NetEase Cloud Music's daily recommended songs
+// (personalized when cookie is authenticated, public daily picks otherwise).
+func NetEaseDailyRecommend(ctx context.Context, cookie string) ([]Track, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var res struct {
+		Data struct {
+			DailySongs []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+				DT   int64  `json:"dt"`
+				Ar   []struct {
+					Name string `json:"name"`
+				} `json:"ar"`
+				Al struct {
+					Name   string `json:"name"`
+					PicURL string `json:"picUrl"`
+				} `json:"al"`
+			} `json:"dailySongs"`
+		} `json:"data"`
+	}
+	if err := neteaseDo(ctx, http.MethodPost, "/api/v3/discovery/recommend/songs", cookie, nil, &res); err != nil {
+		return nil, err
+	}
+	out := make([]Track, 0, len(res.Data.DailySongs))
+	seen := map[int64]bool{}
+	for _, s := range res.Data.DailySongs {
+		if s.ID <= 0 || seen[s.ID] {
+			continue
+		}
+		seen[s.ID] = true
+		artists := make([]Artist, 0, len(s.Ar))
+		for _, ar := range s.Ar {
+			if name := strings.TrimSpace(ar.Name); name != "" {
+				artists = append(artists, Artist{Name: name})
+			}
+		}
+		out = append(out, Track{
+			ID:       "netease:" + strconv.FormatInt(s.ID, 10),
+			Name:     strings.TrimSpace(s.Name),
+			Artists:  artists,
+			Album:    Album{Name: strings.TrimSpace(s.Al.Name), PicURL: neteaseHTTPS(s.Al.PicURL)},
+			Duration: s.DT,
+		})
+	}
+	return out, nil
+}
