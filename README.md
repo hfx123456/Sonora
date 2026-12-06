@@ -1,6 +1,6 @@
 # Sonora
 
-**[English](README.en.md)** | 简体中文
+**简体中文** | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md)
 
 <p align="center">
   <img src="AppIcon.icon/Assets/record.png" width="112" alt="Sonora 图标">
