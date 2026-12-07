@@ -357,7 +357,9 @@ func (a *app) trackTitleLink(c *ui.Context, tr *spotify.Track, size float32, wei
 	if tr.Album.Name != "" {
 		tip += " · " + tr.Album.Name
 	}
-	b := ui.ButtonBase(c).FocusRing(false).Label(tr.Name).Tooltip(tip).Shrink(1).MinWidth(0).Cursor(ui.CursorPointer)
+	b := ui.ButtonBase(c).FocusRing(false).Label(tr.Name).Tooltip(tip).
+		AlignSelf(ui.Start).MaxWidthPercent(100).Justify(ui.Start).
+		Shrink(1).MinWidth(0).Cursor(ui.CursorPointer)
 	h := b.Hovered()
 	b.Children(func() {
 		t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).SingleLine()

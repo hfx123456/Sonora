@@ -154,3 +154,29 @@ func TestArtistLinksGiveWayFromTheEnd(t *testing.T) {
 		t.Errorf("clicking the first artist went to %+v", a.next)
 	}
 }
+
+// A clickable song title in a Column must stay left-aligned with the artist row below it instead of centering inside a stretched ButtonBase.
+func TestTrackTitleLinkLeftAlignsWithArtist(t *testing.T) {
+	a := newTestApp()
+	tr := &spotify.Track{
+		ID:      "tr1",
+		Name:    "Propaganda!",
+		Album:   spotify.Album{ID: "spotify:album:alb1", Name: "Propaganda!"},
+		Artists: []spotify.Artist{{ID: "spotify:artist:1", Name: "Crusher-P"}},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(360).Gap(4).Children(func() {
+			a.trackTitleLink(c.Key("title"), tr, 22, 700, -0.3, ui.RGB(255, 255, 255), ui.RGB(255, 255, 255))
+			a.artistLinks(c.Key("by"), tr.Artists, 15, ui.RGB(200, 200, 200), ui.RGB(255, 255, 255))
+		})
+	}, 400, 120)
+	tt.Frame()
+	titleRect, ok1 := tt.Find("Propaganda!")
+	artistRect, ok2 := tt.Find("Crusher-P")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing title (%v) or artist (%v)", ok1, ok2)
+	}
+	if titleRect.X != artistRect.X {
+		t.Fatalf("title X=%.2f misaligned with artist X=%.2f", titleRect.X, artistRect.X)
+	}
+}
