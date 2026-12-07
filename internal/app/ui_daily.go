@@ -18,33 +18,20 @@ var (
 	fetchQQDaily      = spotify.QQDailyRecommend
 )
 
-// dailyArt is the cover of the day's songs: their first cover, blurred,
-// with the date set large over it.
+// dailyArt is the cover of the day's songs: one of the rotating graphic
+// editorial covers, cycling daily by calendar date.
 func (a *app) dailyArt(c *ui.Context, now time.Time, size float32) {
 	a.dailyArtFor(c, now, size, a.daily)
 }
 
 func (a *app) dailyArtFor(c *ui.Context, now time.Time, size float32, songs []spotify.Track) {
-	var art *artwork
-	if len(songs) > 0 {
-		art = a.art.get(spotify.Sized(songs[0].Album.PicURL, 600), true)
-	}
 	radius := size * 0.07
-	box := ui.Box(c).Size(size, size).Radius(radius).Background(ui.Hex("#3a3a40")).
-		Shadow(0, 18, 40, -10, a.pal.cardShade)
-	in := artIn(box, backdrop(art))
-	box.Children(func() {
-		artImage(c, backdrop(art), radius, in)
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius).
-			LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-				{Color: ui.RGBA(0, 0, 0, 0), At: 0.35},
-				{Color: ui.RGBA(0, 0, 0, 0.4), At: 1},
-			}})
-		ui.Column(c).Absolute().Left(size * 0.09).Bottom(size * 0.08).TextColor(white).Children(func() {
-			ui.Textf(c, "%d", now.Day()).FontSize(size * 0.44).FontWeight(300).LetterSpacing(-size * 0.02).FontFeatures("tnum").LineHeight(1)
-			ui.Textf(c, "%d月 · %s", now.Month(), weekday(now)).FontSize(max(11, size*0.075)).FontWeight(600).TextColor(white.Alpha(0.85))
+	variant := dailyCoverVariant(now)
+	ui.Box(c.Key("daily-cover")).Size(size, size).Radius(radius).
+		Shadow(0, 18, 40, -10, a.pal.cardShade).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			drawDailyCover(p, r, radius, now, variant)
 		})
-	})
 }
 
 // dailyCard leads the home page: the day's songs, in the colors of their

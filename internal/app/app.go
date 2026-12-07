@@ -555,6 +555,9 @@ func Run() error {
 		if err := a.win.SetIcon(trayIcon); err != nil {
 			log.Printf("window icon: %v", err)
 		}
+		if shotHook == nil && os.Getenv("NM_SCENE") == "" {
+			a.centerMainWindow()
+		}
 		if useSplash {
 			a.openSplash()
 		}

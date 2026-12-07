@@ -131,33 +131,84 @@ func splashMainOpacity(t float32) float64 {
 	return float64(splashEaseInOutCubic(splashProgress(t, splashRevealStart, splashRevealEnd)))
 }
 
-// openSplash launches the transparent frameless splash window aligned with the
-// hidden main window so the falling notes & borderless icon lead directly into
-// the live Sonora homepage.
+const (
+	splashWindowWidth  = 680
+	splashWindowHeight = 680
+)
+
+// centeredWindowBounds keeps cur's size (falling back to fallbackW×fallbackH
+// and clamping to work) and centers the rectangle inside work.
+func centeredWindowBounds(work, cur mygo.Rectangle, fallbackW, fallbackH int) mygo.Rectangle {
+	w, h := cur.Width, cur.Height
+	if w < 400 || h < 300 {
+		w, h = fallbackW, fallbackH
+	}
+	if work.Width <= 0 || work.Height <= 0 {
+		return mygo.Rectangle{Width: w, Height: h}
+	}
+	if w > work.Width {
+		w = work.Width
+	}
+	if h > work.Height {
+		h = work.Height
+	}
+	return mygo.Rectangle{
+		X:      work.X + (work.Width-w)/2,
+		Y:      work.Y + (work.Height-h)/2,
+		Width:  w,
+		Height: h,
+	}
+}
+
+// splashWindowBounds returns a fixed, screen-centered canvas for the cold-start
+// splash on the primary display's work area, independent of the main window's
+// previous position.
+func splashWindowBounds(work mygo.Rectangle) mygo.Rectangle {
+	return centeredWindowBounds(work, mygo.Rectangle{Width: splashWindowWidth, Height: splashWindowHeight}, splashWindowWidth, splashWindowHeight)
+}
+
+// centerMainWindow centers the main window on the primary display at startup
+// while preserving its remembered size and maximized/fullscreen state.
+func (a *app) centerMainWindow() {
+	if a.win == nil || a.win.IsFullScreen() {
+		return
+	}
+	work := mygo.Screen.PrimaryDisplay().WorkArea
+	if work.Width > 0 && work.Height > 0 {
+		target := centeredWindowBounds(work, a.win.Bounds(), 1180, 780)
+		a.win.SetBounds(target)
+	}
+	a.win.Center()
+}
+
+// openSplash launches the transparent frameless splash window fixed at the
+// center of the primary display so the falling notes & borderless icon always
+// appear dead-center as the live Sonora homepage fades in underneath.
 func (a *app) openSplash() {
 	if a.win == nil {
 		return
 	}
-	b := a.win.Bounds()
-	if b.Width < 400 || b.Height < 300 {
-		b.Width, b.Height = 1180, 780
-	}
+	sb := splashWindowBounds(mygo.Screen.PrimaryDisplay().WorkArea)
 	a.splash.start(time.Now())
+	// Do not set DisableMove: on Windows MyGo's WM_WINDOWPOSCHANGING adds
+	// SWP_NOMOVE when !movable, which blocks both initial centering and
+	// w.Center() and pins the window at (0, 0). SetIgnoreMouseEvents(true)
+	// already makes the splash click-through and non-draggable.
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:         appName,
+		Hidden:        true,
 		Frameless:     true,
 		Transparent:   true,
 		DisableShadow: true,
 		DisableResize: true,
-		DisableMove:   true,
 		AlwaysOnTop:   true,
 		SkipTaskbar:   true,
-		X:             b.X,
-		Y:             b.Y,
-		Width:         b.Width,
-		Height:        b.Height,
+		Position:      &mygo.Point{X: sb.X, Y: sb.Y},
+		Width:         sb.Width,
+		Height:        sb.Height,
 		Content:       ui.View(a.splashView),
 	})
+	w.Center()
 	w.SetIgnoreMouseEvents(true)
 	a.splash.win = w
 	w.Show()

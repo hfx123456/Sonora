@@ -3,7 +3,43 @@ package app
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo"
 )
+
+// Startup main window bounds stay centered on the primary work area while preserving valid size and clamping oversized windows.
+func TestCenteredWindowBounds(t *testing.T) {
+	work := mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1040}
+	// Previously dragged to top-left corner at custom size: keeps size, moves to center.
+	got := centeredWindowBounds(work, mygo.Rectangle{X: 40, Y: 20, Width: 1280, Height: 820}, 1180, 780)
+	want := mygo.Rectangle{X: 320, Y: 110, Width: 1280, Height: 820}
+	if got != want {
+		t.Fatalf("custom size: got %+v, want %+v", got, want)
+	}
+	// Tiny or zero current size falls back to default dimensions and centers.
+	got = centeredWindowBounds(work, mygo.Rectangle{X: 900, Y: 500, Width: 0, Height: 0}, 1180, 780)
+	want = mygo.Rectangle{X: 370, Y: 130, Width: 1180, Height: 780}
+	if got != want {
+		t.Fatalf("fallback size: got %+v, want %+v", got, want)
+	}
+	// Oversized window clamps to work area.
+	small := mygo.Rectangle{X: 100, Y: 40, Width: 1000, Height: 600}
+	got = centeredWindowBounds(small, mygo.Rectangle{X: 0, Y: 0, Width: 1400, Height: 900}, 1180, 780)
+	want = mygo.Rectangle{X: 100, Y: 40, Width: 1000, Height: 600}
+	if got != want {
+		t.Fatalf("clamped size: got %+v, want %+v", got, want)
+	}
+}
+
+// Splash window bounds stay fixed in the center of the primary work area regardless of previous main window placement.
+func TestSplashWindowBounds(t *testing.T) {
+	work := mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1040}
+	got := splashWindowBounds(work)
+	want := mygo.Rectangle{X: 620, Y: 180, Width: 680, Height: 680}
+	if got != want {
+		t.Fatalf("splash bounds: got %+v, want %+v", got, want)
+	}
+}
 
 func TestSplashLifecycle(t *testing.T) {
 	var s splashState
