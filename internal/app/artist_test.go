@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -65,7 +66,7 @@ func TestSongMenuOpensArtistAndAlbum(t *testing.T) {
 	if err := tt.RightClick("孤勇者"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"下一首播放", "添加到待播清单", "开启电台", "-", "复制歌名", "复制歌名和歌手", "-", "复制链接", "-", "查看歌曲", "查看歌手：陳奕迅", "查看歌手：合唱团", "查看专辑：孤勇者", "-", "添加到歌单", "添加到混合歌单"}
+	want := []string{"下一首播放", "添加到待播清单", "开启电台", "-", "添加到歌单", "添加到混合歌单", "-", "复制链接", "-", "查看歌曲", "查看歌手：陳奕迅", "查看歌手：合唱团", "查看专辑：孤勇者"}
 	if got := tt.Menu(); !slices.Equal(got, want) {
 		t.Fatalf("the menu shows %q, want %q", got, want)
 	}
@@ -178,5 +179,69 @@ func TestTrackTitleLinkLeftAlignsWithArtist(t *testing.T) {
 	}
 	if titleRect.X != artistRect.X {
 		t.Fatalf("title X=%.2f misaligned with artist X=%.2f", titleRect.X, artistRect.X)
+	}
+}
+
+// Dragging across a song title or artist name selects text for Ctrl+C copy without navigating, while a plain click still navigates.
+func TestDragSelectSongAndArtistCopiesWithoutNavigating(t *testing.T) {
+	a := newTestApp()
+	tr := &spotify.Track{
+		ID:      "tr1",
+		Name:    "Propaganda!",
+		Album:   spotify.Album{ID: "spotify:album:alb1", Name: "Propaganda!"},
+		Artists: []spotify.Artist{{ID: "spotify:artist:1", Name: "Crusher-P"}},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(360).Gap(8).Padding(16).Children(func() {
+			a.trackTitleLink(c.Key("title"), tr, 20, 700, 0, ui.RGB(20, 20, 20), ui.RGB(20, 20, 20))
+			a.artistLinks(c.Key("by"), tr.Artists, 14, ui.RGB(80, 80, 80), ui.RGB(20, 20, 20))
+		})
+	}, 400, 120)
+	tt.Frame()
+
+	titleRect, ok := tt.Find("Propaganda!")
+	if !ok {
+		t.Fatal("missing song title")
+	}
+	cy := titleRect.Y + titleRect.H/2
+	tt.Press(titleRect.X+1, cy)
+	tt.Move(titleRect.X+titleRect.W-1, cy)
+	tt.Release(titleRect.X+titleRect.W-1, cy)
+	tt.Frame()
+	if a.next != nil {
+		t.Fatalf("dragging song title navigated to %+v", *a.next)
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	if got := tt.Clipboard(); got == "" {
+		t.Fatal("expected selected song title text in clipboard after drag + copy")
+	}
+
+	artistRect, ok := tt.Find("Crusher-P")
+	if !ok {
+		t.Fatal("missing artist name")
+	}
+	acy := artistRect.Y + artistRect.H/2
+	tt.Press(artistRect.X+1, acy)
+	tt.Move(artistRect.X+artistRect.W-1, acy)
+	tt.Release(artistRect.X+artistRect.W-1, acy)
+	tt.Frame()
+	if a.next != nil {
+		t.Fatalf("dragging artist name navigated to %+v", *a.next)
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	tt.Frame()
+	if got := tt.Clipboard(); got == "" || got == "Propaganda!" {
+		t.Fatalf("expected selected artist text in clipboard, got %q", got)
+	}
+
+	// A plain single click after the double-click window still navigates to the artist page.
+	tt.Advance(time.Second)
+	if err := tt.Click("Crusher-P"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.next == nil || *a.next != (route{page: pageArtist, artist: "spotify:artist:1"}) {
+		t.Fatalf("plain click on artist set next=%+v, want artist page", a.next)
 	}
 }

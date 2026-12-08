@@ -359,15 +359,17 @@ func (a *app) hybridPlaylistItems(m *ui.Menu, tr *spotify.Track, pid string, lea
 
 // playlistItems are the items of a song's menu that put it in the
 // listener's playlists, or take it out of pid, the one it is listed in, if
-// set.
-func (a *app) playlistItems(m *ui.Menu, tr *spotify.Track, pid string) {
+// set. It returns whether any items were added.
+func (a *app) playlistItems(m *ui.Menu, tr *spotify.Track, pid string, leadingSep bool) bool {
 	// Episodes go in no playlist of Vinyl's: it lists their songs only.
 	if tr == nil || tr.Episode {
-		return
+		return false
 	}
 	hasSpotifySection := a.profile != nil && !tr.Local()
 	if hasSpotifySection {
-		m.Separator()
+		if leadingSep {
+			m.Separator()
+		}
 		m.Submenu("添加到歌单", func(m *ui.Menu) {
 			if m.Item("新建歌单…").Chosen() {
 				a.newPlaylist(tr)
@@ -391,7 +393,8 @@ func (a *app) playlistItems(m *ui.Menu, tr *spotify.Track, pid string) {
 			a.removeFrom(pid, tr)
 		}
 	}
-	a.hybridPlaylistItems(m, tr, pid, !hasSpotifySection)
+	a.hybridPlaylistItems(m, tr, pid, !hasSpotifySection && leadingSep)
+	return true
 }
 
 // playlistNameDialog asks for the name of a playlist to make, or a new

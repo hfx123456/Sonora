@@ -20,12 +20,12 @@ func (a *app) songMenu(c *ui.Context, tr *spotify.Track, size float32, color ui.
 }
 
 // songItems builds the menu of what can be done with tr, behind its dots
-// or a right click on its row: playing it next or queueing it; copying its
-// title, its title with its artists, or the link to its page; going to its
-// artists or album; and, signed in, adding it to a playlist or taking it
-// out of pid, the playlist it is listed in, if set.
+// or a right click on its row: playing it next or queueing it; adding it to
+// a playlist or taking it out of pid; copying the link to its page; and going
+// to its track, artists or album page.
 func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
+		hasPrev := false
 		if tr.Playable() {
 			// With nothing playing, either plays it: no toast needed. Nor
 			// when Spotify Connect could not take it and said why, such as
@@ -48,19 +48,16 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 			if !tr.Episode && !tr.Local() && m.Item("开启电台").Chosen() {
 				a.startRadio(tr.URI(), tr.Name)
 			}
-			m.Separator()
-		}
-		if m.Item("复制歌名").Chosen() {
-			copyText(tr.Name)
-		}
-		if m.Item("复制歌名和歌手").Chosen() {
-			copyText(tr.Name + " - " + tr.ArtistNames())
+			hasPrev = true
 		}
 		if tr.NetEase() || tr.QQMusic() {
+			if hasPrev {
+				m.Separator()
+			}
 			if !spotify.IsHybridPlaylistID(pid) && tr.UID != "" && a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
 				a.removeFrom(pid, tr)
 			}
-			a.hybridPlaylistItems(m, tr, pid, true)
+			a.hybridPlaylistItems(m, tr, pid, false)
 			m.Separator()
 			copyLabel := "复制网易云链接"
 			if tr.QQMusic() {
@@ -72,10 +69,13 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 			return
 		}
 		if tr.Cloud() {
+			if hasPrev {
+				m.Separator()
+			}
 			if !spotify.IsHybridPlaylistID(pid) && tr.UID != "" && a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
 				a.removeFrom(pid, tr)
 			}
-			a.hybridPlaylistItems(m, tr, pid, true)
+			a.hybridPlaylistItems(m, tr, pid, false)
 			if tr.CloudURL != "" {
 				m.Separator()
 				if m.Item("复制云盘链接").Chosen() {
@@ -89,10 +89,13 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 			return
 		}
 		if tr.Local() {
+			if hasPrev {
+				m.Separator()
+			}
 			if !spotify.IsHybridPlaylistID(pid) && tr.UID != "" && a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
 				a.removeFrom(pid, tr)
 			}
-			a.hybridPlaylistItems(m, tr, pid, true)
+			a.hybridPlaylistItems(m, tr, pid, false)
 			if tr.LocalPath != "" {
 				m.Separator()
 				if m.Item("复制文件路径").Chosen() {
@@ -124,7 +127,12 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 			}
 			return
 		}
-		m.Separator()
+		if a.playlistItems(m, tr, pid, hasPrev) {
+			hasPrev = true
+		}
+		if hasPrev {
+			m.Separator()
+		}
 		if m.Item("复制链接").Chosen() {
 			copyText(tr.URL())
 		}
@@ -144,6 +152,5 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 		if tr.Album.ID != "" && a.route != (route{page: pagePlaylist, playlist: tr.Album.ID}) && m.Item(album+tr.Album.Name).Chosen() {
 			a.goTo(route{page: pagePlaylist, playlist: tr.Album.ID})
 		}
-		a.playlistItems(m, tr, pid)
 	}
 }

@@ -454,7 +454,7 @@ func (a *app) itemArt(c *ui.Context, it *spotify.HomeItem, px int, radius float3
 		likedArt(c, radius, float32(px)/6)
 		return ui.Hex("#5038a0")
 	}
-	url := itemCover(it)
+	url := a.itemCover(it)
 	a.coverFill(c, url, px, radius)
 	if art := a.art.get(spotify.Sized(url, px), false); art != nil && !art.failed {
 		return art.tint
@@ -506,10 +506,10 @@ func itemName(it *spotify.HomeItem) string {
 	return ""
 }
 
-func itemCover(it *spotify.HomeItem) string {
+func (a *app) itemCover(it *spotify.HomeItem) string {
 	switch {
 	case it.List != nil:
-		return it.List.Cover()
+		return a.playlistCoverURL(it.List)
 	case it.Artist != nil:
 		return it.Artist.Avatar
 	case it.Episode != nil:

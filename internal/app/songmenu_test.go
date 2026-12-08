@@ -27,8 +27,6 @@ func TestSongMenuCopies(t *testing.T) {
 	tt.Frame()
 
 	for _, c := range []struct{ item, want string }{
-		{"复制歌名", "宝船"},
-		{"复制歌名和歌手", "宝船 - DOUDOU, 小明"},
 		{"复制链接", "https://open.spotify.com/track/1859245776"},
 	} {
 		if err := tt.Click("更多"); err != nil {
@@ -63,7 +61,7 @@ func TestSongMenuOnRightClick(t *testing.T) {
 	if err := tt.RightClick("宝船"); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := tt.Menu(), []string{"下一首播放", "添加到待播清单", "开启电台", "-", "复制歌名", "复制歌名和歌手", "-", "复制链接", "-", "查看歌曲", "-", "添加到歌单", "添加到混合歌单"}; !slices.Equal(got, want) {
+	if got, want := tt.Menu(), []string{"下一首播放", "添加到待播清单", "开启电台", "-", "添加到歌单", "添加到混合歌单", "-", "复制链接", "-", "查看歌曲"}; !slices.Equal(got, want) {
 		t.Fatalf("the menu shows %q, want %q", got, want)
 	}
 	if err := tt.ChooseMenuItem("复制链接"); err != nil {

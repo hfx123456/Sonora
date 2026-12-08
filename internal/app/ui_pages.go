@@ -169,7 +169,7 @@ func (a *app) listArt(c *ui.Context, pl *spotify.Playlist, px int, radius float3
 		likedArt(c, radius, float32(px)/6)
 		return ui.Hex("#5038a0")
 	}
-	url := pl.Cover()
+	url := a.playlistCoverURL(pl)
 	a.coverFill(c, url, px, radius)
 	return a.coverTint(url, px)
 }
@@ -207,7 +207,7 @@ func (a *app) chartCard(c *ui.Context, pl *spotify.Playlist) (ui.Color, bool) {
 	card := ui.ButtonBase(c).Gap(14).Padding(12).AlignItems(ui.Center).FocusRing(false).Label(pl.Name)
 	hovered := card.Hovered()
 	a.styleBorderlessCard(card, 14, hovered)
-	cover := pl.Cover()
+	cover := a.playlistCoverURL(pl)
 	card.Children(func() {
 		ui.Box(c).Size(84, 84).Radius(9).Shadow(0, 3, 10, -2, p.cardShade).Children(func() {
 			a.coverFill(c, cover, 200, 9)
@@ -278,9 +278,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 	p := a.pal
 	tracks := a.orderedPlaylistTracks(pl)
 	ui.Row(c).Gap(24).AlignItems(ui.End).Padding(0, 0, playlistHeaderGap, 0).Children(func() {
-		ui.Box(c).Size(playlistCoverSize, playlistCoverSize).Shrink(0).Radius(14).Shadow(0, 12, 28, -10, p.cardShade).Children(func() {
-			a.listArt(c, pl, 600, 14)
-		})
+		a.playlistCoverButton(c, pl)
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
 			kind, unit := "歌单", "首"
 			switch {
@@ -882,8 +880,8 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 			if wide {
 				ui.Row(c).Grow(2).Basis(0).MinWidth(0).Children(func() {
 					if tr.Album.ID == "" {
-						ui.Text(c, tr.Album.Name).FontSize(12.5).TextColor(p.muted).SingleLine()
-					} else if link(c.Key("album"), tr.Album.Name, 12.5, p.muted, p.text).Clicked() {
+						ui.Text(c, tr.Album.Name).FontSize(12.5).TextColor(p.muted).SingleLine().Selectable()
+					} else if _, clicked := selectableLink(c.Key("album"), tr.Album.Name, 12.5, p.muted, p.text); clicked {
 						a.goTo(route{page: pagePlaylist, playlist: tr.Album.ID})
 					}
 				})

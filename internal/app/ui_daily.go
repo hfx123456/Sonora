@@ -27,10 +27,11 @@ func (a *app) dailyArt(c *ui.Context, now time.Time, size float32) {
 func (a *app) dailyArtFor(c *ui.Context, now time.Time, size float32, songs []spotify.Track) {
 	radius := size * 0.07
 	variant := dailyCoverVariant(now)
+	src := a.dailyTab
 	ui.Box(c.Key("daily-cover")).Size(size, size).Radius(radius).
 		Shadow(0, 18, 40, -10, a.pal.cardShade).
 		Draw(func(p *ui.Painter, r ui.Rect) {
-			drawDailyCover(p, r, radius, now, variant)
+			drawDailyCover(p, r, radius, now, variant, src)
 		})
 }
 
@@ -369,7 +370,7 @@ func (a *app) dailyPicks(c *ui.Context, songs []spotify.Track, ours bool) {
 					ui.Row(c).AlignItems(ui.Center).Children(func() {
 						a.trackTitleLink(c.Key("title"), tr, 13, 600, 0, white, white)
 					})
-					ui.Text(c, tr.ArtistNames()).FontSize(11.5).TextColor(white.Alpha(0.6)).MaxLines(1)
+					ui.Text(c, tr.ArtistNames()).FontSize(11.5).TextColor(white.Alpha(0.6)).MaxLines(1).Selectable()
 				})
 			})
 			if a.rowDoubleClicked(c, row, cur != nil && cur.ID == tr.ID) {

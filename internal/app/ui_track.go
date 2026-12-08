@@ -63,7 +63,7 @@ func (a *app) trackHeader(c *ui.Context, pg *spotify.TrackPage) {
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
 			ui.Text(c, "歌曲").FontSize(12).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+			ui.Text(c, tr.Name).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2).Selectable()
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				a.artistLinks(c.Key("by"), tr.Artists, 13, p.muted, p.text)
 				if tr.Album.Name != "" {

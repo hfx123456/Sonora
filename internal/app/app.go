@@ -159,6 +159,7 @@ type app struct {
 	plThenPlay     map[string]bool
 	plRefreshAgain map[string]bool
 	plErr          map[string]string
+	coverPicker    coverPickerDialog
 
 	artists    map[string]*spotify.ArtistPage
 	loadingAr  map[string]bool

@@ -45,12 +45,12 @@ func coverHash(seed int64, i int) float32 {
 // back to the app's font at the same weight.
 const coverNumeralFont = "Arial Black"
 
-// drawDailyCover paints design variant of the day of now in r.
-func drawDailyCover(p *ui.Painter, r ui.Rect, radius float32, now time.Time, variant int) {
+// drawDailyCover paints design variant of the day of now in r for src.
+func drawDailyCover(p *ui.Painter, r ui.Rect, radius float32, now time.Time, variant int, src searchSource) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
-	c := cover{p: p, r: r, s: min(r.W, r.H), seed: coverDay(now)}
+	c := cover{p: p, r: r, s: min(r.W, r.H), seed: coverDay(now), src: src}
 	p.Clip(r, radius, func() {
 		switch ((variant % dailyCoverCount) + dailyCoverCount) % dailyCoverCount {
 		case 0:
@@ -75,6 +75,7 @@ type cover struct {
 	r    ui.Rect
 	s    float32
 	seed int64
+	src  searchSource
 }
 
 func (c cover) x(f float32) float32 { return c.r.X + f*c.s }
@@ -127,38 +128,65 @@ func (c cover) stack(cx, cy, maxW float32, lines ...coverLine) {
 	}
 }
 
-// badge is the Sonora mark in the top-left corner, as Spotify's covers have
-// theirs: a circular badge carrying the exact Sonora note-and-bars emblem
-// from resources/icon.svg.
+// badge is the platform mark in the top-left corner: Spotify's three arcs,
+// NetEase Cloud Music's spiral clef, or QQ Music's bold tilted note.
 func (c cover) badge(bg, fg ui.Color) {
 	d := c.s * 0.088
 	x, y := c.x(0.056), c.y(0.056)
 	c.p.Fill(ui.Rect{X: x, Y: y, W: d, H: d}, bg, d/2)
 
-	// Map resources/icon.svg's mark bbox [216..776] × [256..792] (center 496, 524)
-	// cleanly inside the circular badge.
-	u := d / 820.0
 	cx, cy := x+d/2, y+d/2
-	mx := func(vx float32) float32 { return cx + (vx-496)*u }
-	my := func(vy float32) float32 { return cy + (vy-524)*u }
+	px := func(fx float32) float32 { return cx + fx*d }
+	py := func(fy float32) float32 { return cy + fy*d }
 
-	// Stem.
-	c.p.Fill(ui.Rect{X: mx(474), Y: my(256), W: 96 * u, H: 404 * u}, fg, 48*u)
-	// Curved flag.
-	var flag ui.Path
-	flag.MoveTo(mx(522), my(256))
-	flag.LineTo(mx(732), my(324))
-	flag.CubeTo(mx(758), my(332), mx(768), my(358), mx(760), my(384))
-	flag.CubeTo(mx(752), my(408), mx(728), my(420), mx(704), my(412))
-	flag.LineTo(mx(522), my(354))
-	flag.Close()
-	c.p.FillPath(&flag, fg)
-	// Circular note head.
-	hr := 144 * u
-	c.p.Fill(ui.Rect{X: mx(426) - hr, Y: my(648) - hr, W: 2 * hr, H: 2 * hr}, fg, hr)
-	// Left & right equalizer pills.
-	c.p.Fill(ui.Rect{X: mx(216), Y: my(356), W: 80 * u, H: 176 * u}, fg, 40*u)
-	c.p.Fill(ui.Rect{X: mx(696), Y: my(472), W: 80 * u, H: 236 * u}, fg, 40*u)
+	switch c.src {
+	case searchSourceNetEase:
+		// NetEase Cloud Music's iconic spiral clef/note mark.
+		var outer ui.Path
+		outer.Cap(ui.RoundCap).Join(ui.RoundJoin)
+		outer.MoveTo(px(0.04), py(-0.30))
+		outer.CubeTo(px(-0.28), py(-0.26), px(-0.34), py(0.04), px(-0.20), py(0.22))
+		outer.CubeTo(px(-0.04), py(0.38), px(0.28), py(0.32), px(0.31), py(0.08))
+		outer.CubeTo(px(0.33), py(-0.10), px(0.16), py(-0.20), px(0.00), py(-0.16))
+		outer.CubeTo(px(-0.14), py(-0.12), px(-0.16), py(0.06), px(-0.04), py(0.13))
+		outer.CubeTo(px(0.06), py(0.19), px(0.15), py(0.10), px(0.12), py(-0.01))
+		outer.CubeTo(px(0.09), py(-0.11), px(0.03), py(-0.22), px(0.10), py(-0.32))
+		outer.CubeTo(px(0.14), py(-0.37), px(0.22), py(-0.34), px(0.24), py(-0.27))
+		c.p.StrokePath(&outer, max(1.3, d*0.092), fg)
+
+	case searchSourceQQ:
+		// QQ Music's bold tilted eighth-note mark.
+		c.p.Transform(ui.Rotation(-12), cx, cy, func() {
+			// Tilted oval note head at bottom-left.
+			c.p.Transform(ui.Scaling(1.22, 0.92), px(-0.09), py(0.20), func() {
+				r := d * 0.145
+				c.p.Fill(ui.Rect{X: px(-0.09) - r, Y: py(0.20) - r, W: 2 * r, H: 2 * r}, fg, r)
+			})
+			// Bold stem rising from right side of note head.
+			sw := max(1.4, d*0.115)
+			c.p.Fill(ui.Rect{X: px(0.01), Y: py(-0.28), W: sw, H: d * 0.49}, fg, sw/2)
+			// Sweeping curved flag to the right.
+			var flag ui.Path
+			flag.MoveTo(px(0.05), py(-0.29))
+			flag.CubeTo(px(0.20), py(-0.25), px(0.32), py(-0.13), px(0.27), py(0.03))
+			flag.CubeTo(px(0.23), py(-0.08), px(0.14), py(-0.14), px(0.05), py(-0.15))
+			flag.Close()
+			c.p.FillPath(&flag, fg)
+		})
+
+	default:
+		// Spotify's three slightly tilted curved sound arcs.
+		arc := func(x0, y0, cx1, cy1, x1, y1, w float32) {
+			var p ui.Path
+			p.Cap(ui.RoundCap)
+			p.MoveTo(px(x0), py(y0))
+			p.QuadTo(px(cx1), py(cy1), px(x1), py(y1))
+			c.p.StrokePath(&p, max(1.2, d*w), fg)
+		}
+		arc(-0.27, -0.14, 0.03, -0.25, 0.29, -0.07, 0.105)
+		arc(-0.23, 0.03, 0.02, -0.06, 0.24, 0.09, 0.088)
+		arc(-0.18, 0.19, 0.01, 0.12, 0.18, 0.23, 0.072)
+	}
 }
 
 // dotDate is the date in numerals alone: 12.07.

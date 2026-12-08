@@ -339,15 +339,32 @@ func link(c *ui.Context, text string, size float32, color, hover ui.Color) ui.El
 	return b
 }
 
-// trackTitleLink renders a track's name as a clickable link to its album (or
-// show for podcast episodes) when Album.ID is set, and as plain text otherwise.
+// selectableLink renders a single-line text link that can be dragged with the
+// mouse to select and copy text, while a plain click activates it.
+func selectableLink(c *ui.Context, text string, size float32, color, hover ui.Color) (ui.Element, bool) {
+	t := ui.Text(c, text).FontSize(size).SingleLine().Selectable().
+		FocusRing(false).Label(text).Shrink(1).MinWidth(0)
+	if t.Hovered() {
+		t.TextColor(hover).Underline()
+	} else {
+		t.TextColor(color)
+	}
+	_, _, dragged := t.DragEnded()
+	return t, t.Clicked() && !dragged
+}
+
+// trackTitleLink renders a track's name as selectable text that can be dragged
+// to copy, and clicked to open its album (or show for podcast episodes) when
+// Album.ID is set.
 func (a *app) trackTitleLink(c *ui.Context, tr *spotify.Track, size float32, weight int, spacing float32, color, hover ui.Color) ui.Element {
 	alreadyThere := !a.nowPlaying && tr.Album.ID != "" && a.route == (route{page: pagePlaylist, playlist: tr.Album.ID})
+	t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).SingleLine().Selectable().
+		AlignSelf(ui.Start).MaxWidthPercent(100).Shrink(1).MinWidth(0).FocusRing(false)
+	if spacing != 0 {
+		t.LetterSpacing(spacing)
+	}
 	if tr.Album.ID == "" || alreadyThere {
-		t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).TextColor(color).SingleLine()
-		if spacing != 0 {
-			t.LetterSpacing(spacing)
-		}
+		t.TextColor(color)
 		return t
 	}
 	tip := "前往专辑"
@@ -357,30 +374,22 @@ func (a *app) trackTitleLink(c *ui.Context, tr *spotify.Track, size float32, wei
 	if tr.Album.Name != "" {
 		tip += " · " + tr.Album.Name
 	}
-	b := ui.ButtonBase(c).FocusRing(false).Label(tr.Name).Tooltip(tip).
-		AlignSelf(ui.Start).MaxWidthPercent(100).Justify(ui.Start).
-		Shrink(1).MinWidth(0).Cursor(ui.CursorPointer)
-	h := b.Hovered()
-	b.Children(func() {
-		t := ui.Text(c, tr.Name).FontSize(size).FontWeight(weight).SingleLine()
-		if spacing != 0 {
-			t.LetterSpacing(spacing)
-		}
-		if h {
-			t.TextColor(hover).Underline()
-		} else {
-			t.TextColor(color)
-		}
-	})
-	if b.Clicked() {
+	t.Label(tr.Name).Tooltip(tip)
+	if t.Hovered() {
+		t.TextColor(hover).Underline()
+	} else {
+		t.TextColor(color)
+	}
+	_, _, dragged := t.DragEnded()
+	if t.Clicked() && !dragged {
 		a.goTo(route{page: pagePlaylist, playlist: tr.Album.ID})
 	}
-	return b
+	return t
 }
 
-// artistLinks names artists, each a link to their page. Short of room, the
-// last give way first, the first keeping their names whole, rather than
-// each cut to a letter (H…, …, T…, …).
+// artistLinks names artists, each selectable to drag-copy and clickable to
+// open their page. Short of room, the last give way first, the first keeping
+// their names whole, rather than each cut to a letter (H…, …, T…, …).
 func (a *app) artistLinks(c *ui.Context, artists []spotify.Artist, size float32, color, hover ui.Color) ui.Element {
 	return a.artistsFrom(c, artists, 0, size, color, hover)
 }
@@ -403,9 +412,13 @@ func (a *app) artistsFrom(c *ui.Context, artists []spotify.Artist, i int, size f
 			ui.Text(c, ",").FontSize(size).TextColor(color).Shrink(0).Margin(0, size*0.3, 0, 0)
 		}
 		if ar.ID == "" {
-			ui.Text(c, ar.Name).FontSize(size).TextColor(color).SingleLine().Shrink(0).MaxWidthPercent(100)
-		} else if link(c.Key("name"), ar.Name, size, color, hover).Shrink(0).MaxWidthPercent(100).Clicked() {
-			a.openArtist(ar.ID)
+			ui.Text(c, ar.Name).FontSize(size).TextColor(color).SingleLine().Selectable().Shrink(0).MaxWidthPercent(100)
+		} else {
+			el, clicked := selectableLink(c.Key("name"), ar.Name, size, color, hover)
+			el.Shrink(0).MaxWidthPercent(100)
+			if clicked {
+				a.openArtist(ar.ID)
+			}
 		}
 		if i+1 < len(artists) {
 			a.artistsFrom(c.Key("rest"), artists, i+1, size, color, hover)

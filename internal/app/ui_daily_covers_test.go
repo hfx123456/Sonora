@@ -59,10 +59,12 @@ func TestDailyCoverFrames(t *testing.T) {
 					variant := i
 					const size float32 = 212
 					radius := size * 0.07
+					sources := []searchSource{searchSourceSpotify, searchSourceNetEase, searchSourceQQ, searchSourceSpotify, searchSourceNetEase}
+					src := sources[i%len(sources)]
 					ui.Box(c.Key(i)).Size(size, size).Radius(radius).
 						Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.25)).
 						Draw(func(p *ui.Painter, r ui.Rect) {
-							drawDailyCover(p, r, radius, day, variant)
+							drawDailyCover(p, r, radius, day, variant, src)
 						})
 				}
 			})

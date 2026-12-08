@@ -104,6 +104,7 @@ func (a *app) view(c *ui.Context) {
 			a.fusionPanel(c)
 		}
 		a.playlistNameDialog(c)
+		a.playlistCoverDialog(c)
 		a.deletePlaylistDialog(c)
 		a.neteaseImportDialog(c)
 		a.qqImportDialog(c)
@@ -536,8 +537,8 @@ func (a *app) unifiedBackdrop(c *ui.Context, root ui.Element) {
 	case pagePlaylist:
 		if pl := a.playlists[a.route.playlist]; pl != nil {
 			washColor = ui.Hex("#5E46E8")
-			if !pl.Liked() && pl.Cover() != "" {
-				if art := a.art.get(spotify.Sized(pl.Cover(), 600), true); art != nil && art.tint.A > 0 {
+			if !pl.Liked() && a.playlistCoverURL(pl) != "" {
+				if art := a.art.get(spotify.Sized(a.playlistCoverURL(pl), 600), true); art != nil && art.tint.A > 0 {
 					washColor = art.tint
 				} else {
 					washColor = p.accent

@@ -246,6 +246,9 @@ type settings struct {
 	// PlaylistTrackCovers shows per-row album thumbnails in playlists, Liked
 	// Songs, and Local/Cloud music lists.
 	PlaylistTrackCovers bool `json:"playlistTrackCovers"`
+	// PlaylistCovers maps playlist IDs to custom cover URLs (either a track
+	// cover URL or a local playlistcover://<file> URI).
+	PlaylistCovers map[string]string `json:"playlistCovers,omitempty"`
 	// Smoke is kept for legacy settings compatibility; ProgressStyle selects
 	// the synchronized progress bar effect across main player & mini player.
 	Smoke         bool   `json:"smoke"`

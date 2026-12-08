@@ -30,6 +30,9 @@ func coverFile(dir, url string) string {
 // fetched, and kept there. Spotify's image CDNs never change what is under
 // an address, unlike Gravatar, whose pictures are fetched each time.
 func fetchCover(dir, url string) ([]byte, error) {
+	if strings.HasPrefix(url, playlistCoverPrefix) {
+		return loadLocalPlaylistCover(url)
+	}
 	host, _, _ := strings.Cut(strings.TrimPrefix(url, "https://"), "/")
 	if dir == "" || !strings.HasSuffix(host, ".scdn.co") && !strings.HasSuffix(host, ".spotifycdn.com") {
 		return spotify.Fetch(url)

@@ -1266,7 +1266,7 @@ func (a *app) myPlaylist(c *ui.Context, pl *spotify.Playlist, mine, grid, pinned
 		if pl.Liked() {
 			ui.Box(c).Size(22, 22).Shrink(0).Children(func() { likedArt(c, 5, 12) })
 		} else {
-			a.cover(c, pl.Cover(), 80, 22, 5).Shrink(0)
+			a.cover(c, a.playlistCoverURL(pl), 80, 22, 5).Shrink(0)
 		}
 		ui.Text(c, pl.Name).FontSize(13).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		if pinned {
