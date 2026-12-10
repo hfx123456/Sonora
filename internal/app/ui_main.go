@@ -713,13 +713,12 @@ func (a *app) loadHome() {
 		home, err1 := homeFeed("")
 		var daily []spotify.Track
 		var dailyURI string
-		dailyOK := err1 == nil
-		if dailyOK && home.Daily != "" {
+		dailyOK := false
+		if err1 == nil && home != nil && home.Daily != "" {
 			dailyURI = home.Daily
-			if pl, err := spotify.PlaylistDetail(home.Daily); err == nil {
+			if pl, err := spotify.PlaylistDetail(home.Daily); err == nil && len(pl.Tracks) > 0 {
 				daily = pl.Tracks
-			} else {
-				dailyOK = false
+				dailyOK = true
 			}
 		}
 		wg.Wait()

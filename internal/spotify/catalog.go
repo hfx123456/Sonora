@@ -739,15 +739,35 @@ func HomeFeed(facet string) (*Home, error) {
 			forYou = items[0].List.ID
 		}
 	}
-	// Daily Mixes are 37i9dQZF1E3…; Discover Weekly and radios aren't.
-	for _, s := range h.Sections {
-		for _, it := range s.Items {
-			if h.Daily == "" && it.List != nil && strings.HasPrefix(it.List.ID, "spotify:playlist:37i9dQZF1E3") {
-				h.Daily = it.List.ID
+	// Pick the best personalized daily playlist in priority order:
+	// 1. Daily Mix (37i9dQZF1E3…)
+	// 2. "Made For You" section's first playlist (forYou)
+	// 3. Personalized mixes (37i9dQZF1EI… / 37i9dQZF1EQ…)
+	// 4. Recommended radio / Spotify algorithmic playlists (37i9dQZF1E4… / 37i9dQZF1…)
+	var mixFallback, radioFallback, editorialFallback string
+	scanDaily := func(items []HomeItem) {
+		for _, it := range items {
+			if it.List == nil {
+				continue
+			}
+			id := it.List.ID
+			switch {
+			case h.Daily == "" && strings.HasPrefix(id, "spotify:playlist:37i9dQZF1E3"):
+				h.Daily = id
+			case mixFallback == "" && (strings.HasPrefix(id, "spotify:playlist:37i9dQZF1EI") || strings.HasPrefix(id, "spotify:playlist:37i9dQZF1EQ")):
+				mixFallback = id
+			case radioFallback == "" && strings.HasPrefix(id, "spotify:playlist:37i9dQZF1E4"):
+				radioFallback = id
+			case editorialFallback == "" && strings.HasPrefix(id, "spotify:playlist:37i9dQZF1"):
+				editorialFallback = id
 			}
 		}
 	}
-	h.Daily = cmp.Or(h.Daily, forYou)
+	scanDaily(h.Shortcuts)
+	for _, s := range h.Sections {
+		scanDaily(s.Items)
+	}
+	h.Daily = cmp.Or(h.Daily, forYou, mixFallback, radioFallback, editorialFallback)
 	if len(h.Shortcuts) == 0 {
 		h.Shortcuts = recent
 	}
