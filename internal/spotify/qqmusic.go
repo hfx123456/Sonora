@@ -1239,3 +1239,87 @@ func QQDailyRecommend(ctx context.Context, cookie string) ([]Track, error) {
 	}
 	return out, nil
 }
+
+// QQPlaylistAddTrack adds songMID to a user-owned QQ Music playlist identified by dirID.
+func QQPlaylistAddTrack(ctx context.Context, cookie string, dirID int64, songMID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	songMID = strings.TrimSpace(songMID)
+	if !HasQQAuthCookie(cookie) {
+		return errors.New("请先登录 QQ 音乐账号")
+	}
+	if dirID <= 0 || songMID == "" {
+		return errors.New("无效的 QQ 音乐歌单或歌曲信息")
+	}
+	uin := ParseQQCookieUIN(cookie)
+	gtk := strconv.FormatInt(qqGTK(cookie), 10)
+	form := url.Values{
+		"loginUin":    {uin},
+		"hostUin":     {"0"},
+		"format":      {"json"},
+		"inCharset":   {"utf8"},
+		"outCharset":  {"utf-8"},
+		"notice":      {"0"},
+		"platform":    {"yqq.post"},
+		"needNewCode": {"0"},
+		"uin":         {uin},
+		"midlist":     {songMID},
+		"typelist":    {"13"},
+		"dirid":       {strconv.FormatInt(dirID, 10)},
+		"addtype":     {""},
+		"formsender":  {"4"},
+		"source":      {"153"},
+		"r2":          {"0"},
+		"r3":          {"1"},
+		"utf8":        {"1"},
+		"g_tk":        {gtk},
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	fullURL := qqMusicCBase + "/splcloud/fcgi-bin/fcg_music_add2songdir.fcg?g_tk=" + url.QueryEscape(gtk)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, fullURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	req.Header.Set("Referer", "https://y.qq.com/")
+	req.Header.Set("Origin", "https://y.qq.com")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", cookie)
+	res, err := Client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return &Throttled{Wait: RetryAfter(res.Header)}
+	}
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("qqmusic: HTTP %d", res.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	decoded, err := decodeQQResponse(raw)
+	if err != nil {
+		return err
+	}
+	var status struct {
+		Code    int    `json:"code"`
+		Msg     string `json:"msg"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(decoded, &status); err != nil {
+		return err
+	}
+	if status.Code != 0 {
+		msg := cmp.Or(strings.TrimSpace(status.Msg), strings.TrimSpace(status.Message))
+		if msg != "" {
+			return fmt.Errorf("qqmusic: code %d (%s)", status.Code, msg)
+		}
+		return fmt.Errorf("qqmusic: code %d", status.Code)
+	}
+	return nil
+}

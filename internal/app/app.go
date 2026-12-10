@@ -49,6 +49,17 @@ type searchTabDragState struct {
 	handles       [3]ui.Handle
 }
 
+type hybridTrackDragState struct {
+	active    bool
+	dragged   bool
+	pid       string
+	uid       string
+	fromIdx   int
+	targetIdx int
+	startY    float32
+	curY      float32
+}
+
 type pageKind int
 
 const (
@@ -190,6 +201,7 @@ type app struct {
 	searched            string
 	searchTab           searchSource
 	searchTabDrag       searchTabDragState
+	hybridTrackDrag     hybridTrackDragState
 	searchHeroHeight    float32
 	searchSpotifyLoaded bool
 	searchNetEase       searchExternalState

@@ -211,6 +211,124 @@ func (a *app) rebuildNetEaseLists() {
 	a.neteaseLists = lists
 }
 
+var (
+	addNetEasePlaylistTrack    = spotify.NetEasePlaylistAddTrack
+	removeNetEasePlaylistTrack = spotify.NetEasePlaylistRemoveTrack
+)
+
+func (a *app) writableNetEasePlaylists(excludeURI string) []spotify.NetEasePlaylistSummary {
+	if strings.TrimSpace(a.neteasePlaybackCookie()) == "" {
+		return nil
+	}
+	excludeID := spotify.ParseNetEasePlaylistURI(excludeURI)
+	hidden := make(map[int64]bool, len(a.settings.HiddenNetEaseIDs))
+	for _, id := range a.settings.HiddenNetEaseIDs {
+		hidden[id] = true
+	}
+	out := make([]spotify.NetEasePlaylistSummary, 0, len(a.netease.playlists))
+	seen := map[int64]bool{}
+	for _, s := range a.netease.playlists {
+		if s.ID <= 0 || s.Subscribed || s.ID == excludeID || hidden[s.ID] || seen[s.ID] {
+			continue
+		}
+		seen[s.ID] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+func (a *app) isWritableNetEasePlaylist(plURI string) bool {
+	if strings.TrimSpace(a.neteasePlaybackCookie()) == "" {
+		return false
+	}
+	neID := spotify.ParseNetEasePlaylistURI(plURI)
+	if neID <= 0 {
+		return false
+	}
+	for _, s := range a.netease.playlists {
+		if s.ID == neID && !s.Subscribed {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) addTrackToNetEasePlaylist(pl spotify.NetEasePlaylistSummary, tr *spotify.Track) {
+	if tr == nil {
+		return
+	}
+	songID := tr.NetEaseID()
+	cookie := a.neteasePlaybackCookie()
+	if songID <= 0 || pl.ID <= 0 || cookie == "" {
+		a.toast = "请先登录网易云音乐账号"
+		return
+	}
+	plURI := spotify.NetEasePlaylistID(pl.ID)
+	name := strings.TrimSpace(pl.Name)
+	if name == "" {
+		name = fmt.Sprintf("网易云歌单 %d", pl.ID)
+	}
+	trackCopy := *tr
+	a.toast = "正在添加到「" + name + "」…"
+	go func() {
+		err := addNetEasePlaylistTrack(context.Background(), cookie, pl.ID, songID)
+		a.post(func() {
+			if err != nil {
+				log.Printf("netease add track %d -> %d: %v", songID, pl.ID, err)
+				a.toast = "添加到网易云歌单失败：" + err.Error()
+				return
+			}
+			if cached := a.playlists[plURI]; cached != nil {
+				if !slices.ContainsFunc(cached.Tracks, func(t spotify.Track) bool { return t.ID == trackCopy.ID }) {
+					cached.Tracks = append([]spotify.Track{trackCopy}, cached.Tracks...)
+					cached.TrackCount = len(cached.Tracks)
+				}
+			}
+			for i := range a.neteaseLists {
+				if a.neteaseLists[i].ID == plURI {
+					a.neteaseLists[i].TrackCount++
+					break
+				}
+			}
+			a.toast = "已添加到「" + name + "」"
+		})
+	}()
+}
+
+func (a *app) removeTrackFromNetEasePlaylist(plURI string, tr *spotify.Track) {
+	if tr == nil {
+		return
+	}
+	neID := spotify.ParseNetEasePlaylistURI(plURI)
+	songID := tr.NetEaseID()
+	cookie := a.neteasePlaybackCookie()
+	if neID <= 0 || songID <= 0 || cookie == "" {
+		return
+	}
+	trackID := tr.ID
+	go func() {
+		err := removeNetEasePlaylistTrack(context.Background(), cookie, neID, songID)
+		a.post(func() {
+			if err != nil {
+				log.Printf("netease remove track %d from %d: %v", songID, neID, err)
+				a.toast = "从网易云歌单移除失败：" + err.Error()
+				return
+			}
+			if cached := a.playlists[plURI]; cached != nil {
+				cached.Tracks = slices.DeleteFunc(slices.Clone(cached.Tracks), func(t spotify.Track) bool { return t.ID == trackID })
+				cached.TrackCount = len(cached.Tracks)
+			}
+			for i := range a.neteaseLists {
+				if a.neteaseLists[i].ID == plURI && a.neteaseLists[i].TrackCount > 0 {
+					a.neteaseLists[i].TrackCount--
+					break
+				}
+			}
+			a.toast = "已从网易云歌单移除"
+		})
+	}()
+}
+
 func (a *app) unhideNetEasePlaylist(neID int64) {
 	if i := slices.Index(a.settings.HiddenNetEaseIDs, neID); i >= 0 {
 		a.settings.HiddenNetEaseIDs = slices.Delete(slices.Clone(a.settings.HiddenNetEaseIDs), i, i+1)

@@ -342,15 +342,6 @@ func (a *app) hybridPlaylistItems(m *ui.Menu, tr *spotify.Track, pid string, lea
 		}
 	})
 	if spotify.IsHybridPlaylistID(pid) && tr.UID != "" {
-		if a.playlistSorts[pid] == playlistOriginal {
-			idx, total := a.hybridTrackPosition(pid, tr.UID)
-			if idx > 0 && m.Item("上移").Chosen() {
-				a.moveHybridTrack(pid, tr.UID, -1)
-			}
-			if idx >= 0 && idx < total-1 && m.Item("下移").Chosen() {
-				a.moveHybridTrack(pid, tr.UID, 1)
-			}
-		}
 		if m.Item("从混合歌单移除").Chosen() {
 			a.removeFromHybrid(pid, tr.UID)
 		}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -104,5 +105,84 @@ func TestSongMenuQueues(t *testing.T) {
 	}
 	if want := []string{"正在放", "一张相片", "接着放", "宝船"}; !slices.Equal(got, want) {
 		t.Errorf("plays %v, want %v", got, want)
+	}
+}
+
+// NetEase and QQ Music tracks offer "添加到网易云歌单" and "添加到 QQ 音乐歌单" submenus for user-owned playlists.
+func TestSongMenuAddsNetEaseAndQQTracksToNativePlaylists(t *testing.T) {
+	prevNE := addNetEasePlaylistTrack
+	prevQQ := addQQPlaylistTrack
+	defer func() {
+		addNetEasePlaylistTrack = prevNE
+		addQQPlaylistTrack = prevQQ
+	}()
+
+	neDone := make(chan [2]int64, 1)
+	addNetEasePlaylistTrack = func(_ context.Context, _ string, playlistID, songID int64) error {
+		neDone <- [2]int64{playlistID, songID}
+		return nil
+	}
+	qqDone := make(chan struct {
+		dirID int64
+		mid   string
+	}, 1)
+	addQQPlaylistTrack = func(_ context.Context, _ string, dirID int64, songMID string) error {
+		qqDone <- struct {
+			dirID int64
+			mid   string
+		}{dirID, songMID}
+		return nil
+	}
+
+	a := newTestApp()
+	a.postHook = func(fn func()) { fn() }
+	a.syncNetEaseCookieCache("MUSIC_U=test-ne-token")
+	a.syncQQCookieCache("uin=o123456; qm_keyst=test-qq-key")
+	a.netease.playlists = []spotify.NetEasePlaylistSummary{
+		{ID: 1001, Name: "我的网易云歌单", Subscribed: false},
+		{ID: 1002, Name: "收藏的网易云歌单", Subscribed: true},
+	}
+	a.qq.playlists = []spotify.QQPlaylistSummary{
+		{ID: "2001", Name: "我的 QQ 歌单", DirID: 201, Subscribed: false},
+		{ID: "2002", Name: "收藏的 QQ 歌单", DirID: 0, Subscribed: true},
+	}
+	a.rebuildNetEaseLists()
+	a.rebuildQQLists()
+
+	a.playlists["search-list"] = &spotify.Playlist{
+		ID:   "search-list",
+		Name: "测试列表",
+		Tracks: []spotify.Track{
+			{ID: "netease:55501", Name: "蓝天之约", Duration: 219000, Artists: []spotify.Artist{{Name: "侯健"}}},
+			{ID: "qq:00abcMID:99", Name: "晴天QQ", Duration: 240000, Artists: []spotify.Artist{{Name: "周杰伦"}}},
+		},
+	}
+	a.route = route{page: pagePlaylist, playlist: "search-list"}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+
+	// NetEase track -> 添加到网易云歌单 -> 我的网易云歌单
+	if err := tt.RightClick("蓝天之约"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("添加到网易云歌单", "我的网易云歌单"); err != nil {
+		t.Fatalf("choose netease playlist: %v (menu=%q)", err, tt.Menu())
+	}
+	gotNE := <-neDone
+	if gotNE != [2]int64{1001, 55501} {
+		t.Fatalf("netease add got %v, want [1001 55501]", gotNE)
+	}
+
+	// QQ track -> 添加到 QQ 音乐歌单 -> 我的 QQ 歌单
+	tt.Frame()
+	if err := tt.RightClick("晴天QQ"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("添加到 QQ 音乐歌单", "我的 QQ 歌单"); err != nil {
+		t.Fatalf("choose qq playlist: %v (menu=%q)", err, tt.Menu())
+	}
+	gotQQ := <-qqDone
+	if gotQQ.dirID != 201 || gotQQ.mid != "00abcMID" {
+		t.Fatalf("qq add got %+v, want dirID=201 mid=00abcMID", gotQQ)
 	}
 }

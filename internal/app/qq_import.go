@@ -215,6 +215,71 @@ func (a *app) rebuildQQLists() {
 	a.qqLists = lists
 }
 
+var addQQPlaylistTrack = spotify.QQPlaylistAddTrack
+
+func (a *app) writableQQPlaylists(excludeURI string) []spotify.QQPlaylistSummary {
+	if !spotify.HasQQAuthCookie(a.qqPlaybackCookie()) {
+		return nil
+	}
+	excludeID := spotify.ParseQQPlaylistURI(excludeURI)
+	hidden := make(map[string]bool, len(a.settings.HiddenQQIDs))
+	for _, id := range a.settings.HiddenQQIDs {
+		hidden[id] = true
+	}
+	out := make([]spotify.QQPlaylistSummary, 0, len(a.qq.playlists))
+	seen := map[string]bool{}
+	for _, s := range a.qq.playlists {
+		if s.ID == "" || s.Subscribed || s.DirID <= 0 || s.ID == excludeID || hidden[s.ID] || seen[s.ID] {
+			continue
+		}
+		seen[s.ID] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+func (a *app) addTrackToQQPlaylist(pl spotify.QQPlaylistSummary, tr *spotify.Track) {
+	if tr == nil {
+		return
+	}
+	mid := tr.QQMusicMID()
+	cookie := a.qqPlaybackCookie()
+	if mid == "" || pl.DirID <= 0 || !spotify.HasQQAuthCookie(cookie) {
+		a.toast = "请先登录 QQ 音乐账号"
+		return
+	}
+	plURI := spotify.QQPlaylistID(pl.ID)
+	name := strings.TrimSpace(pl.Name)
+	if name == "" {
+		name = "QQ 音乐歌单 " + pl.ID
+	}
+	trackCopy := *tr
+	a.toast = "正在添加到「" + name + "」…"
+	go func() {
+		err := addQQPlaylistTrack(context.Background(), cookie, pl.DirID, mid)
+		a.post(func() {
+			if err != nil {
+				log.Printf("qq add track %s -> dir %d: %v", mid, pl.DirID, err)
+				a.toast = "添加到 QQ 音乐歌单失败：" + err.Error()
+				return
+			}
+			if cached := a.playlists[plURI]; cached != nil {
+				if !slices.ContainsFunc(cached.Tracks, func(t spotify.Track) bool { return t.ID == trackCopy.ID }) {
+					cached.Tracks = append([]spotify.Track{trackCopy}, cached.Tracks...)
+					cached.TrackCount = len(cached.Tracks)
+				}
+			}
+			for i := range a.qqLists {
+				if a.qqLists[i].ID == plURI {
+					a.qqLists[i].TrackCount++
+					break
+				}
+			}
+			a.toast = "已添加到「" + name + "」"
+		})
+	}()
+}
+
 func (a *app) unhideQQPlaylist(qqID string) {
 	if i := slices.Index(a.settings.HiddenQQIDs, qqID); i >= 0 {
 		a.settings.HiddenQQIDs = slices.Delete(slices.Clone(a.settings.HiddenQQIDs), i, i+1)

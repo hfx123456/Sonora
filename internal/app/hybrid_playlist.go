@@ -543,6 +543,35 @@ func (a *app) moveHybridTrack(pid, uid string, delta int) {
 	a.commitHybridStore(prev)
 }
 
+func (a *app) reorderHybridTrack(pid, uid string, toIndex int) {
+	if uid == "" {
+		return
+	}
+	i := a.hybridEntryIndex(pid)
+	if i < 0 {
+		return
+	}
+	entry := &a.hybridStore.entries[i]
+	ti := slices.IndexFunc(entry.Tracks, func(rec hybridTrackRecord) bool { return rec.UID == uid })
+	if ti < 0 || len(entry.Tracks) < 2 {
+		return
+	}
+	toIndex = min(max(toIndex, 0), len(entry.Tracks)-1)
+	if ti == toIndex {
+		return
+	}
+	prev := cloneHybridEntries(a.hybridStore.entries)
+	next := make([]hybridTrackRecord, 0, len(entry.Tracks))
+	moved := entry.Tracks[ti]
+	without := append(slices.Clone(entry.Tracks[:ti]), entry.Tracks[ti+1:]...)
+	next = append(next, without[:toIndex]...)
+	next = append(next, moved)
+	next = append(next, without[toIndex:]...)
+	entry.Tracks = next
+	entry.UpdatedAt = time.Now().Unix()
+	a.commitHybridStore(prev)
+}
+
 func (a *app) hybridTrackPosition(pid, uid string) (index, total int) {
 	i := a.hybridEntryIndex(pid)
 	if i < 0 {

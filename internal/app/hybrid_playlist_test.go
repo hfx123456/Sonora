@@ -369,3 +369,50 @@ func TestHybridPlaylistWholeImportShuffleOrderAndShuffledPlayback(t *testing.T) 
 		t.Fatalf("playPlaylist on hybrid playlist never produced a shuffled order distinct from stored order")
 	}
 }
+
+// Dragging a track row in a hybrid playlist reorders it directly without needing 上移/下移 menu items.
+func TestHybridPlaylistDragReorderAndMenuOmitsMoveItems(t *testing.T) {
+	a := newTestApp()
+	a.hybridStore = loadHybridPlaylistsFrom(filepath.Join(t.TempDir(), "hybrid.json"))
+	pl := a.createHybridPlaylist("拖拽排序测试", nil)
+	for _, tr := range []spotify.Track{
+		{ID: "t1", Name: "第一首", Duration: 180000, Artists: []spotify.Artist{{Name: "歌手A"}}},
+		{ID: "t2", Name: "第二首", Duration: 180000, Artists: []spotify.Artist{{Name: "歌手B"}}},
+		{ID: "t3", Name: "第三首", Duration: 180000, Artists: []spotify.Artist{{Name: "歌手C"}}},
+	} {
+		tr := tr
+		a.addToHybrid(pl.ID, &tr)
+	}
+	a.route = route{page: pagePlaylist, playlist: pl.ID}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	// Right-click menu must not show 上移 or 下移.
+	if err := tt.RightClick("第二首"); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range tt.Menu() {
+		if item == "上移" || item == "下移" {
+			t.Fatalf("menu still contains %q: %q", item, tt.Menu())
+		}
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// Drag row 0 ("第一首") down by 2 rows onto row 2 ("第三首").
+	r1, ok1 := tt.Find("第一首")
+	r3, ok3 := tt.Find("第三首")
+	if !ok1 || !ok3 {
+		t.Fatalf("rows not found: ok1=%v ok3=%v", ok1, ok3)
+	}
+	dragX := r1.X + r1.W - 24 // right side of row, clear of selectable title/artist text
+	tt.Press(dragX, r1.Y+r1.H/2)
+	tt.Move(dragX, r3.Y+r3.H/2)
+	tt.Release(dragX, r3.Y+r3.H/2)
+	tt.Frame()
+
+	got := a.playlists[pl.ID].Tracks
+	if len(got) != 3 || got[0].ID != "t2" || got[1].ID != "t3" || got[2].ID != "t1" {
+		t.Fatalf("order after drag = [%s %s %s], want [t2 t3 t1]", got[0].ID, got[1].ID, got[2].ID)
+	}
+}

@@ -58,24 +58,17 @@ func TestArtistNameInRowOpensTheirPage(t *testing.T) {
 	}
 }
 
-// A song's menu opens the page of each of its artists, and its album's.
-func TestSongMenuOpensArtistAndAlbum(t *testing.T) {
+// A song's menu omits redundant artist/album entries (which are clickable on the row) and keeps 查看歌曲.
+func TestSongMenuOmitsArtistAndAlbum(t *testing.T) {
 	a := artistApp()
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("孤勇者"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"下一首播放", "添加到待播清单", "开启电台", "-", "添加到歌单", "添加到混合歌单", "-", "复制链接", "-", "查看歌曲", "查看歌手：陳奕迅", "查看歌手：合唱团", "查看专辑：孤勇者"}
+	want := []string{"下一首播放", "添加到待播清单", "开启电台", "-", "添加到歌单", "添加到混合歌单", "-", "复制链接", "-", "查看歌曲"}
 	if got := tt.Menu(); !slices.Equal(got, want) {
 		t.Fatalf("the menu shows %q, want %q", got, want)
-	}
-	if err := tt.ChooseMenuItem("查看歌手：合唱团"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.route != (route{page: pageArtist, artist: "spotify:artist:x"}) {
-		t.Errorf("route %+v, want 合唱团's page", a.route)
 	}
 }
 

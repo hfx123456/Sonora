@@ -54,6 +54,30 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 			if hasPrev {
 				m.Separator()
 			}
+			if tr.NetEase() {
+				if lists := a.writableNetEasePlaylists(pid); len(lists) > 0 {
+					m.Submenu("添加到网易云歌单", func(m *ui.Menu) {
+						for _, pl := range lists {
+							if m.Item(pl.Name).Chosen() {
+								a.addTrackToNetEasePlaylist(pl, tr)
+							}
+						}
+					})
+				}
+				if a.isWritableNetEasePlaylist(pid) && m.Item("从网易云歌单移除").Chosen() {
+					a.removeTrackFromNetEasePlaylist(pid, tr)
+				}
+			} else if tr.QQMusic() {
+				if lists := a.writableQQPlaylists(pid); len(lists) > 0 {
+					m.Submenu("添加到 QQ 音乐歌单", func(m *ui.Menu) {
+						for _, pl := range lists {
+							if m.Item(pl.Name).Chosen() {
+								a.addTrackToQQPlaylist(pl, tr)
+							}
+						}
+					})
+				}
+			}
 			if !spotify.IsHybridPlaylistID(pid) && tr.UID != "" && a.editable(pid) != nil && m.Item("从歌单中移除").Chosen() {
 				a.removeFrom(pid, tr)
 			}
@@ -136,21 +160,11 @@ func (a *app) songItems(tr *spotify.Track, pid string) func(m *ui.Menu) {
 		if m.Item("复制链接").Chosen() {
 			copyText(tr.URL())
 		}
-		m.Separator()
-		if here := (route{page: pageTrack, track: tr.ID}); !tr.Episode && a.route != here && m.Item("查看歌曲").Chosen() {
-			a.goTo(here)
-		}
-		for _, ar := range tr.Artists {
-			if ar.ID != "" && m.Item("查看歌手："+ar.Name).Chosen() {
-				a.openArtist(ar.ID)
+		if here := (route{page: pageTrack, track: tr.ID}); !tr.Episode && a.route != here {
+			m.Separator()
+			if m.Item("查看歌曲").Chosen() {
+				a.goTo(here)
 			}
-		}
-		album := "查看专辑："
-		if tr.Episode {
-			album = "查看播客："
-		}
-		if tr.Album.ID != "" && a.route != (route{page: pagePlaylist, playlist: tr.Album.ID}) && m.Item(album+tr.Album.Name).Chosen() {
-			a.goTo(route{page: pagePlaylist, playlist: tr.Album.ID})
 		}
 	}
 }

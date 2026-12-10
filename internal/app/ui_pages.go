@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -799,17 +800,84 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 		i--
 		tr := &tracks[i]
 		playing := cur != nil && cur.ID == tr.ID
+		canDragHybrid := spotify.IsHybridPlaylistID(pid) && a.playlistSorts[pid] == playlistOriginal && strings.TrimSpace(a.playlistQueries[pid]) == "" && tr.UID != ""
 		row := ui.ButtonBase(c.Key(tr.ID)).Height(54).PaddingX(12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
 			ContextMenu(a.songItems(tr, pid))
+		draggingThis := canDragHybrid && a.hybridTrackDrag.active && a.hybridTrackDrag.dragged && a.hybridTrackDrag.pid == pid && a.hybridTrackDrag.uid == tr.UID
+		dropAbove := canDragHybrid && a.hybridTrackDrag.active && a.hybridTrackDrag.dragged && a.hybridTrackDrag.pid == pid && a.hybridTrackDrag.targetIdx == i && a.hybridTrackDrag.targetIdx < a.hybridTrackDrag.fromIdx
+		dropBelow := canDragHybrid && a.hybridTrackDrag.active && a.hybridTrackDrag.dragged && a.hybridTrackDrag.pid == pid && a.hybridTrackDrag.targetIdx == i && a.hybridTrackDrag.targetIdx > a.hybridTrackDrag.fromIdx
+		if canDragHybrid {
+			rowIdx := i
+			trackUID := tr.UID
+			trackCount := len(tracks)
+			row.HandleInput(func(ev ui.InputEvent) bool {
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					if ev.Button != 0 {
+						return false
+					}
+					a.hybridTrackDrag = hybridTrackDragState{
+						active:    true,
+						pid:       pid,
+						uid:       trackUID,
+						fromIdx:   rowIdx,
+						targetIdx: rowIdx,
+						startY:    ev.Y,
+						curY:      ev.Y,
+					}
+					return false
+				case ui.InputPointerMove:
+					if !a.hybridTrackDrag.active || a.hybridTrackDrag.uid != trackUID || a.hybridTrackDrag.pid != pid {
+						return false
+					}
+					a.hybridTrackDrag.curY = ev.Y
+					dy := ev.Y - a.hybridTrackDrag.startY
+					if !a.hybridTrackDrag.dragged && math.Abs(float64(dy)) > 6 {
+						a.hybridTrackDrag.dragged = true
+					}
+					if a.hybridTrackDrag.dragged {
+						deltaRows := int(math.Round(float64(dy / 54)))
+						a.hybridTrackDrag.targetIdx = min(max(a.hybridTrackDrag.fromIdx+deltaRows, 0), trackCount-1)
+						return true
+					}
+					return false
+				case ui.InputPointerUp:
+					if !a.hybridTrackDrag.active || a.hybridTrackDrag.uid != trackUID || a.hybridTrackDrag.pid != pid {
+						return false
+					}
+					st := a.hybridTrackDrag
+					a.hybridTrackDrag = hybridTrackDragState{}
+					if st.dragged && !ev.Canceled {
+						a.reorderHybridTrack(st.pid, st.uid, st.targetIdx)
+						return true
+					}
+					return false
+				}
+				return false
+			})
+		}
 		hovered := row.Hovered()
 		bg := ui.Transparent
 		switch {
+		case draggingThis:
+			bg = p.accent.Alpha(0.14)
 		case playing:
 			bg = p.accent.Alpha(0.09)
 		case hovered:
 			bg = p.hover
 		}
 		row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
+		if dropAbove || dropBelow {
+			accent := p.accent
+			above := dropAbove
+			row.Draw(func(dp *ui.Painter, r ui.Rect) {
+				y := r.Y + r.H - 2
+				if above {
+					y = r.Y
+				}
+				dp.Fill(ui.Rect{X: r.X + 8, Y: y, W: max(0, r.W-16), H: 2}, accent, 1)
+			})
+		}
 		if !tr.Playable() {
 			row.Opacity(0.42)
 		}

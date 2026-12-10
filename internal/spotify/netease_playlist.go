@@ -516,3 +516,34 @@ func NetEaseDailyRecommend(ctx context.Context, cookie string) ([]Track, error) 
 	}
 	return out, nil
 }
+
+// NetEasePlaylistAddTrack adds songID to a user-owned NetEase playlist.
+func NetEasePlaylistAddTrack(ctx context.Context, cookie string, playlistID, songID int64) error {
+	return neteaseManipulatePlaylistTrack(ctx, cookie, "add", playlistID, songID)
+}
+
+// NetEasePlaylistRemoveTrack removes songID from a user-owned NetEase playlist.
+func NetEasePlaylistRemoveTrack(ctx context.Context, cookie string, playlistID, songID int64) error {
+	return neteaseManipulatePlaylistTrack(ctx, cookie, "del", playlistID, songID)
+}
+
+func neteaseManipulatePlaylistTrack(ctx context.Context, cookie, op string, playlistID, songID int64) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(cookie) == "" {
+		return errors.New("请先登录网易云音乐账号")
+	}
+	if playlistID <= 0 || songID <= 0 {
+		return errors.New("无效的网易云歌单或歌曲 ID")
+	}
+	form := url.Values{
+		"op":       {op},
+		"pid":      {strconv.FormatInt(playlistID, 10)},
+		"trackIds": {fmt.Sprintf("[%d]", songID)},
+	}
+	var res struct {
+		Code int `json:"code"`
+	}
+	return neteaseDo(ctx, http.MethodPost, "/api/playlist/manipulate/tracks", cookie, form, &res)
+}
