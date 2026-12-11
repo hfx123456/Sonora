@@ -456,7 +456,12 @@ func (a *app) fusionTick(c *ui.Context, floating bool) {
 	still := a.settings.FusionStatic || c.Preferences().ReduceMotion
 	var delay time.Duration
 	if floating {
-		delay = fusionFloatingDelay(a.fusion.lines, a.fusionPosition(), a.pl.Playing(), still)
+		if a.settings.FusionMode == "capsule" {
+			delay = fusionFloatingDelay(a.fusion.lines, a.fusionPosition(), a.pl.Playing(), still)
+		} else {
+			// Desktop mode has no dancing island emblem, so it sleeps through intros and gaps.
+			delay = fusionFrameDelay(a.fusion.lines, a.fusionPosition(), a.pl.Playing(), still)
+		}
 	} else {
 		// Internal panel sweeps via karaokeText (paint-only timer), so only rebuild on line/gap transitions.
 		delay = fusionFrameDelay(a.fusion.lines, a.fusionPosition(), a.pl.Playing(), true)

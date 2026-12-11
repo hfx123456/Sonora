@@ -254,7 +254,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos time.Durati
 		return
 	}
 	if cur > 0 && pos-lines[cur].At < stageLineFade {
-		c.AnimationFrame()
+		c.After(time.Second / 30)
 		return
 	}
 	const lookahead = 80 * time.Millisecond
@@ -267,7 +267,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos time.Durati
 				switch {
 				case pos >= start && pos < max(start+700*time.Millisecond, end+900*time.Millisecond):
 					// Springing in, filling, or its glow fading.
-					c.AnimationFrame()
+					c.After(time.Second / 30)
 					return
 				case pos >= end && pos < end+5*time.Second:
 					drifting = true

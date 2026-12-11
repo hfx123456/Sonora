@@ -11,8 +11,8 @@ import (
 	"vinyl/internal/lyrics"
 )
 
-const fusionMotionFrame = time.Second / 60
-const fusionIntroFrame = time.Second / 30
+const fusionMotionFrame = time.Second / 30
+const fusionIntroFrame = time.Second / 20
 const fusionCaptionDuration = 460 * time.Millisecond
 
 // fusionSpringEval evaluates a unit step response for an underdamped spring

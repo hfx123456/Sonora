@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,7 +64,7 @@ func shrinkLocalCover(data []byte) []byte {
 		return data
 	}
 	out := image.NewRGBA(image.Rect(0, 0, max(1, r.Dx()*maxDim/long), max(1, r.Dy()*maxDim/long)))
-	xdraw.CatmullRom.Scale(out, out.Bounds(), img, r, xdraw.Src, nil)
+	xdraw.ApproxBiLinear.Scale(out, out.Bounds(), img, r, xdraw.Src, nil)
 	var buf bytes.Buffer
 	opaque := false
 	if o, ok := img.(interface{ Opaque() bool }); ok && o.Opaque() {
@@ -112,10 +114,84 @@ func writeCoverAtomic(coverDir, cover string, data []byte) error {
 	return nil
 }
 
+type localIndexEntry struct {
+	Size        int64         `json:"size"`
+	ModUnixNano int64         `json:"mod"`
+	Track       spotify.Track `json:"track"`
+}
+
+func localIndexPath(coverDir string) string {
+	if coverDir == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(coverDir), "local-index.json")
+}
+
+func loadLocalIndex(path string) map[string]localIndexEntry {
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out map[string]localIndexEntry
+	if json.Unmarshal(b, &out) != nil {
+		return nil
+	}
+	return out
+}
+
+func saveLocalIndex(path string, index map[string]localIndexEntry) {
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(index)
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, "local-index-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Rename(tmpName, path) != nil {
+		os.Remove(tmpName)
+	}
+}
+
+func localFileURLExists(address string) bool {
+	if address == "" {
+		return true
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != "file" {
+		return true
+	}
+	path := parsed.Path
+	if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+		path = "//" + parsed.Host + path
+	} else if len(path) > 2 && path[0] == '/' && path[2] == ':' {
+		path = path[1:]
+	}
+	_, err = os.Stat(filepath.FromSlash(path))
+	return err == nil
+}
+
 func Scan(roots []string, coverDir string) ([]spotify.Track, []string) {
 	var tracks []spotify.Track
 	var warnings []string
 	seen := map[string]bool{}
+	idxPath := localIndexPath(coverDir)
+	cached := loadLocalIndex(idxPath)
+	nextIndex := map[string]localIndexEntry{}
+	dirty := false
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -134,6 +210,15 @@ func Scan(roots []string, coverDir string) ([]spotify.Track, []string) {
 				return nil
 			}
 			seen[key] = true
+			if cached != nil {
+				if info, ierr := entry.Info(); ierr == nil && isPlayableLocalFile(info) && !cloudOnly(info) && info.Size() > 0 {
+					if hit, ok := cached[key]; ok && hit.Size == info.Size() && hit.ModUnixNano == info.ModTime().UnixNano() && hit.Track.LocalPath == absolute && !hit.Track.Unplayable && localFileURLExists(hit.Track.Album.PicURL) {
+						nextIndex[key] = hit
+						tracks = append(tracks, hit.Track)
+						return nil
+					}
+				}
+			}
 			track, err := Read(absolute, coverDir)
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("%s：%v", path, err))
@@ -143,12 +228,25 @@ func Scan(roots []string, coverDir string) ([]spotify.Track, []string) {
 				}
 				return nil
 			}
+			if idxPath != "" {
+				if info, ierr := entry.Info(); ierr == nil && isPlayableLocalFile(info) {
+					nextIndex[key] = localIndexEntry{
+						Size:        info.Size(),
+						ModUnixNano: info.ModTime().UnixNano(),
+						Track:       track,
+					}
+					dirty = true
+				}
+			}
 			tracks = append(tracks, track)
 			return nil
 		})
 		if err != nil {
 			warnings = append(warnings, err.Error())
 		}
+	}
+	if idxPath != "" && (dirty || len(nextIndex) != len(cached)) {
+		saveLocalIndex(idxPath, nextIndex)
 	}
 	slices.SortFunc(tracks, func(first, second spotify.Track) int {
 		if first.Unplayable != second.Unplayable {

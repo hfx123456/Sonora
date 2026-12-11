@@ -135,8 +135,8 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 		}
 		switch {
 		case animating > 0.01 && (pl.Playing() || animating < 1):
-			// Smooth 30fps live motion while playing.
-			p.After(time.Second / 30)
+			// Smooth 20fps live motion while playing.
+			p.After(time.Second / 20)
 		case pl.Playing() && !scrubbing && dur > 0:
 			// Again when the fill has moved a pixel of the screen, which
 			// takes a good part of a second, rather than every frame.

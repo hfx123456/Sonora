@@ -9,7 +9,7 @@ import (
 
 // Flow only needs a small texture. The same mesh runs in software on every
 // renderer, and MyGo interpolates it across the window.
-const flowTextureSize = 160
+const flowTextureSize = 96
 
 type flowTexture struct {
 	bitmap      *ui.Bitmap

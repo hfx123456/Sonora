@@ -92,3 +92,59 @@ func TestDurationRejectsNonMP3AndCorruptID3(t *testing.T) {
 		t.Fatalf("corrupt ID3 produced negative duration: %d err=%v", tr2.Duration, err)
 	}
 }
+
+// Rescanning unchanged local audio files reuses the persisted metadata index and invalidates when size or mtime changes.
+func TestScanLocalIndexCache(t *testing.T) {
+	root := t.TempDir()
+	cacheRoot := t.TempDir()
+	coverDir := filepath.Join(cacheRoot, "local-covers")
+	path := filepath.Join(root, "Artist - Song.wav")
+	makeWav := func(seconds int) []byte {
+		data := make([]byte, 44+16000*2*seconds)
+		copy(data, "RIFF")
+		binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
+		copy(data[8:], "WAVEfmt ")
+		binary.LittleEndian.PutUint32(data[16:], 16)
+		binary.LittleEndian.PutUint16(data[20:], 1)
+		binary.LittleEndian.PutUint16(data[22:], 1)
+		binary.LittleEndian.PutUint32(data[24:], 16000)
+		binary.LittleEndian.PutUint32(data[28:], 32000)
+		binary.LittleEndian.PutUint16(data[32:], 2)
+		binary.LittleEndian.PutUint16(data[34:], 16)
+		copy(data[36:], "data")
+		binary.LittleEndian.PutUint32(data[40:], uint32(len(data)-44))
+		return data
+	}
+	if err := os.WriteFile(path, makeWav(2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tracks, warnings := Scan([]string{root}, coverDir)
+	if len(warnings) != 0 || len(tracks) != 1 || tracks[0].Length() != 2*time.Second {
+		t.Fatalf("initial scan: tracks=%+v warnings=%v", tracks, warnings)
+	}
+	idxPath := localIndexPath(coverDir)
+	if _, err := os.Stat(idxPath); err != nil {
+		t.Fatalf("expected index file at %s: %v", idxPath, err)
+	}
+	// Mutate the cached track name on disk while keeping size/mtime identical to prove the cache is hit.
+	idx := loadLocalIndex(idxPath)
+	abs, _ := filepath.Abs(path)
+	key := dedupPathKey(abs)
+	entry := idx[key]
+	entry.Track.Name = "Cached Title"
+	idx[key] = entry
+	saveLocalIndex(idxPath, idx)
+
+	tracks2, warnings2 := Scan([]string{root}, coverDir)
+	if len(warnings2) != 0 || len(tracks2) != 1 || tracks2[0].Name != "Cached Title" {
+		t.Fatalf("expected cached hit, got tracks=%+v warnings=%v", tracks2, warnings2)
+	}
+	// Changing the file size invalidates the cache and re-reads the actual file.
+	if err := os.WriteFile(path, makeWav(4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tracks3, warnings3 := Scan([]string{root}, coverDir)
+	if len(warnings3) != 0 || len(tracks3) != 1 || tracks3[0].Name != "Song" || tracks3[0].Length() != 4*time.Second {
+		t.Fatalf("expected cache invalidation, got tracks=%+v warnings=%v", tracks3, warnings3)
+	}
+}

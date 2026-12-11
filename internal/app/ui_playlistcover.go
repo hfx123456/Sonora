@@ -226,6 +226,18 @@ type coverPickerDialog struct {
 	options    []coverPickOption
 }
 
+func playlistHasTrackCovers(pl *spotify.Playlist) bool {
+	if pl == nil {
+		return false
+	}
+	for i := range pl.Tracks {
+		if strings.TrimSpace(pl.Tracks[i].Album.PicURL) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func playlistTrackCoverOptions(pl *spotify.Playlist) []coverPickOption {
 	if pl == nil {
 		return nil
@@ -273,7 +285,7 @@ func (a *app) playlistCoverButton(c *ui.Context, pl *spotify.Playlist) {
 		return
 	}
 	hasCustom := a.settings.PlaylistCovers[pl.ID] != ""
-	hasTrackCovers := len(playlistTrackCoverOptions(pl)) > 0
+	hasTrackCovers := playlistHasTrackCovers(pl)
 	b := ui.ButtonBase(c.Key("playlist-cover")).Size(playlistCoverSize, playlistCoverSize).Shrink(0).Radius(14).
 		FocusRing(false).Cursor(ui.CursorPointer).Label("更换歌单封面").Tooltip("点击更换歌单封面").
 		Shadow(0, 12, 28, -10, p.cardShade)

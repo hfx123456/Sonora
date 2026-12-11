@@ -61,7 +61,7 @@ func TestKaraokePaintDoesNotRebuild(t *testing.T) {
 // Fusion must animate line-only sources during singing, but stop requesting animation frames when paused or finished.
 func TestFusionMotionFrameBudget(t *testing.T) {
 	lines := []lyrics.Line{{At: time.Second, End: 5 * time.Second, Text: "晚风轻轻吹过窗前"}}
-	if delay := fusionFrameDelay(lines, 2*time.Second, true, false); delay < time.Second/60 || delay > time.Second/55 {
+	if delay := fusionFrameDelay(lines, 2*time.Second, true, false); delay != fusionMotionFrame {
 		t.Fatalf("line-only animation cadence: %v", delay)
 	}
 	if fusionFrameDelay(lines, 2*time.Second, false, false) != 0 || fusionFrameDelay(lines, 10*time.Second, true, false) != 0 {

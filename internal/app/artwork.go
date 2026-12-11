@@ -229,9 +229,11 @@ func downscale(img image.Image, want int) *image.RGBA {
 		return nil
 	}
 	out := image.NewRGBA(image.Rect(0, 0, max(1, r.Dx()*want/long), max(1, r.Dy()*want/long)))
-	scaler := draw.CatmullRom
-	if want <= 240 {
-		scaler = draw.BiLinear
+	scaler := draw.Interpolator(draw.CatmullRom)
+	if want <= 400 {
+		// ApproxBiLinear scales in-place without allocating kernelScaler's
+		// multi-megabyte [][4]float64 intermediate buffer per cover.
+		scaler = draw.ApproxBiLinear
 	}
 	scaler.Scale(out, out.Bounds(), img, r, draw.Src, nil)
 	return out

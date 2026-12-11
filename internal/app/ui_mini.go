@@ -221,7 +221,7 @@ func (a *app) miniProgressBar(c *ui.Context, trackCol, fillCol, tintCol, accentC
 		}
 		switch {
 		case animating > 0.01 && (pl.Playing() || animating < 1):
-			p.After(time.Second / 30)
+			p.After(time.Second / 20)
 		case pl.Playing() && !scrubbing && dur > 0:
 			perPixel := dur / float64(max(1, r.W*p.Scale()))
 			p.After(max(16*time.Millisecond, secs(perPixel)))

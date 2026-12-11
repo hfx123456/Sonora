@@ -395,7 +395,9 @@ func (a *app) startFusionHover() {
 		}
 		a.updateFusionHover()
 		delay := 32 * time.Millisecond
-		if opacity := a.fusion.hover.opacity; opacity > 0 && opacity < 1 {
+		if a.settings.FusionLocked && !a.fusion.lockRevealed {
+			delay = 120 * time.Millisecond
+		} else if opacity := a.fusion.hover.opacity; opacity > 0 && opacity < 1 {
 			delay = time.Second / 60
 		}
 		time.AfterFunc(delay, func() { mygo.RunOnMain(poll) })

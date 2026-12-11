@@ -104,7 +104,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 var fogShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(fogSource) })
 
 // backdropFrame is how often the backdrop is painted while it moves.
-const backdropFrame = time.Second / 30
+const backdropFrame = time.Second / 20
 
 // backdropFade is how long another song's backdrop takes to fade in.
 const backdropFade = 700 * time.Millisecond

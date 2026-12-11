@@ -478,6 +478,7 @@ func Run() error {
 		spotify.ClientTokenFile = filepath.Join(dir, "client-token")
 	}
 	log.Printf("start, pid %d", os.Getpid())
+	startPprofDiag()
 	// MyGo's updater asks GitHub with http.DefaultClient: through the
 	// proxy the requests to Spotify go through.
 	if t, ok := http.DefaultTransport.(*http.Transport); ok {
@@ -498,10 +499,11 @@ func Run() error {
 		}
 	}
 	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", strings.Join(wvArgs, " "))
-	// Keep Go heap tight and return temporary cover/playlist burst pages to
-	// the OS promptly without thrashing GC during startup bursts.
+	// Keep Go heap bounded and return temporary cover/playlist burst pages to
+	// the OS promptly while leaving enough headroom above steady-state UI/clip
+	// mask caches (~85-95 MB) so GOMEMLIMIT does not trigger GC thrashing.
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(112 << 20)
+		debug.SetMemoryLimit(192 << 20)
 	}
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(60)
