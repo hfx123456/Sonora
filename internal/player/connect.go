@@ -92,7 +92,7 @@ func (p *Player) ApplyConnect(track spotify.Track, position time.Duration, pause
 	if position < 0 && !remote && p.out == nil && !p.loading && p.track != nil && p.track.URI() == track.URI() {
 		position = p.Position()
 	}
-	if p.track != nil && p.track.URI() == track.URI() && !remote && (p.out != nil || p.loading) {
+	if p.track != nil && p.track.URI() == track.URI() && !remote && (p.out != nil || p.loading || p.waiting) {
 		if position >= 0 {
 			p.Seek(position)
 		}
@@ -124,6 +124,10 @@ func (p *Player) MirrorConnect(track spotify.Track, position time.Duration, play
 		p.smartShuffle = false
 		p.cue(0, false, 0)
 		p.smartShuffle = smart
+		// A playing remote output cancels the local idle timeout. Release
+		// the old pages now so they cannot stay alive for the whole session.
+		p.closePages()
+		p.prefetched = nil
 		output = &remoteOutput{duration: track.Length()}
 		p.out = output
 	} else if track.Length() > 0 {

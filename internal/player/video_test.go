@@ -171,14 +171,12 @@ func TestClosedVideoAsksNoLicence(t *testing.T) {
 	defer func() { licenseHost = host }()
 	p.SetVideo(true)
 	until(t, ch, p.ShowsVideo)
+	video := p.Video
 	p.SetVideo(false)
-	for i := 0; p.Video.out(1) != nil; i++ {
-		if i > 100 {
-			t.Fatal("the video did not close")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if p.Video != nil || video.out(1) != nil {
+		t.Fatal("returning to audio kept the video page alive")
 	}
-	if r := ask(p.Video, http.MethodPost, "/license?gen=1", "challenge"); r.Code != http.StatusGone || asked != 0 {
+	if r := ask(video, http.MethodPost, "/license?gen=1", "challenge"); r.Code != http.StatusGone || asked != 0 {
 		t.Fatalf("answered %d, Spotify asked %d times", r.Code, asked)
 	}
 }

@@ -19,10 +19,11 @@ import (
 // with a licence Spotify issues to the web player: Widevine, or FairPlay
 // on macOS (see mediaFormat).
 type Media struct {
-	LocalPath string
-	Manifest  string // HLS, its init and segments signed CDN URLs with byte ranges
-	Duration  time.Duration
-	Bitrate   int // bits per second
+	FallbackSource string // source chosen for just this playback during rate limiting
+	LocalPath      string
+	Manifest       string // HLS, its init and segments signed CDN URLs with byte ranges
+	Duration       time.Duration
+	Bitrate        int // bits per second
 	// Video is the manifest of the track's music video, for ResolveVideo,
 	// "" for a track without one; or of a video podcast's episode.
 	Video string

@@ -9,6 +9,53 @@ import (
 	"vinyl/internal/spotify"
 )
 
+// Offscreen shelves and sidebar rows used to decode every cover at startup and keep refreshing its cache entry.
+func TestCoversFollowScroll(t *testing.T) {
+	t.Run("shelves", func(t *testing.T) { checkCoverScroll(t, 10, 400, false) })
+	t.Run("sidebar", func(t *testing.T) { checkCoverScroll(t, 60, 80, true) })
+}
+
+func checkCoverScroll(t *testing.T, count, px int, sidebar bool) {
+	a := newTestApp()
+	sections := testSections(count)
+	now := time.Unix(1e9, 0)
+	a.art.now, a.art.swept = func() time.Time { return now }, now
+	// Seed the cache so a lookup only marks the cover used, without fetching it.
+	covers := make([]*artwork, len(sections))
+	for i, section := range sections {
+		pl := section.Items[0].List
+		pl.CoverURL = fmt.Sprintf("https://example.invalid/cover/%d", i)
+		covers[i] = &artwork{used: now.Add(-time.Second)}
+		a.art.art[spotify.Sized(pl.CoverURL, px)] = covers[i]
+	}
+	var page ui.ScrollState
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).TrackScroll(&page).Padding(0, 20, 0, 260).Children(func() {
+			for i := range sections {
+				if sidebar {
+					a.myPlaylist(c, sections[i].Items[0].List, true, false, false, 0, 0)
+				} else {
+					a.shelf(c.Key(i), &sections[i])
+				}
+			}
+		})
+	}, 1100, 800)
+	tt.Frame()
+	tt.Frame()
+	first, last := covers[0], covers[len(covers)-1]
+	if first.used != now || last.used == now {
+		t.Fatal("the first viewport should request only nearby covers")
+	}
+	tt.Wheel(600, 400, 0, 6000)
+	tt.Advance(time.Second)
+	now = now.Add(time.Second)
+	tt.Frame()
+	tt.Frame()
+	if last.used != now || first.used == now {
+		t.Fatalf("cover requests did not follow scrolling to %v of %v", page.Y, page.MaxY)
+	}
+}
+
 // Shelf arrows and horizontal wheel input expose later cards without moving another shelf or opening a card.
 func TestHomeShelvesScrollIndependently(t *testing.T) {
 	a := newTestApp()

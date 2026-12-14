@@ -179,16 +179,14 @@ func TestLyricsSourcesInTurn(t *testing.T) {
 // AdoptLyrics replaces the current track's lyrics and guards against a slower
 // background lookup overwriting them, while resetting on the next track.
 func TestAdoptLyricsGuardsLateCueResult(t *testing.T) {
-	old := lyricsOf
-	defer func() { lyricsOf = old }()
 	started, release := make(chan struct{}), make(chan struct{})
-	lyricsOf = func(tr spotify.Track) []lyrics.Line {
+	useLyrics(t, func(tr spotify.Track) []lyrics.Line {
 		if tr.ID == "one" {
 			close(started)
 			<-release
 		}
 		return []lyrics.Line{{Text: "spotify-" + tr.ID, At: time.Second}}
-	}
+	})
 	ch := make(chan func(), 16)
 	p := New(func(fn func()) { ch <- fn })
 	p.Cue([]spotify.Track{{ID: "one"}, {ID: "two"}})
@@ -214,15 +212,13 @@ func TestAdoptLyricsGuardsLateCueResult(t *testing.T) {
 
 // An original-only fallback used to interrupt the player's lookup for bilingual lyrics.
 func TestFallbackLyricsAllowLateTranslation(t *testing.T) {
-	old := lyricsOf
-	t.Cleanup(func() { lyricsOf = old })
 	var once sync.Once
 	started, release := make(chan struct{}), make(chan struct{})
-	lyricsOf = func(spotify.Track) []lyrics.Line {
+	useLyrics(t, func(spotify.Track) []lyrics.Line {
 		once.Do(func() { close(started) })
 		<-release
 		return []lyrics.Line{{Text: "青い空", Translation: "蓝天", At: time.Second}}
-	}
+	})
 	ch := make(chan func(), 16)
 	p := New(func(fn func()) { ch <- fn })
 	p.Cue([]spotify.Track{{ID: "song"}})

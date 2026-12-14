@@ -145,13 +145,18 @@ var ErrSignedOut = errors.New("spotify: signed out")
 // ErrNotFound is what a request for something Spotify doesn't have fails with.
 var ErrNotFound = errors.New("spotify: not found")
 
-// Throttled is what a request fails with while Spotify turns requests away
-// for coming too often. Wait is how long it asked to wait, 0 if it did not
-// say.
-type Throttled struct{ Wait time.Duration }
+// Throttled reports a rate limit. Provider is empty for Spotify.
+type Throttled struct {
+	Wait     time.Duration // zero when Retry-After is absent
+	Provider string
+}
 
 func (e *Throttled) Error() string {
-	return fmt.Sprintf("spotify: too many requests, again in %v", e.Wait)
+	provider := e.Provider
+	if provider == "" {
+		provider = "spotify"
+	}
+	return fmt.Sprintf("%s: too many requests, again in %v", provider, e.Wait)
 }
 
 // RetryAfter reads how long a response asks to wait before asking again:
@@ -466,7 +471,7 @@ func do(build func() (*http.Request, error)) ([]byte, error) {
 		case res.StatusCode == http.StatusNotFound:
 			return nil, ErrNotFound
 		case res.StatusCode == http.StatusTooManyRequests:
-			return nil, &Throttled{RetryAfter(res.Header)}
+			return nil, &Throttled{Wait: RetryAfter(res.Header)}
 		case res.StatusCode == http.StatusPreconditionFailed:
 			// "Invalid query hash": the web player was updated.
 			return nil, fmt.Errorf("%w: %s", errStaleQuery, snippet(body))

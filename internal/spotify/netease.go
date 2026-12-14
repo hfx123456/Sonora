@@ -211,6 +211,11 @@ func fetchNetEaseSongLyrics(id int64) (lyric, translation string, pureMusic bool
 // IDs for t (requiring both title and artist match so covers or different
 // artists with the same song title are never returned).
 func SearchNetEaseSongIDs(t Track) []int64 {
+	return SearchNetEaseSongIDsContext(context.Background(), t)
+}
+
+// SearchNetEaseSongIDsContext stops searching if playback has moved on.
+func SearchNetEaseSongIDsContext(ctx context.Context, t Track) []int64 {
 	q := cleanTitle(t.Name)
 	if q == "" {
 		return nil
@@ -242,7 +247,12 @@ func SearchNetEaseSongIDs(t Track) []int64 {
 				Songs []neteaseSong `json:"songs"`
 			} `json:"result"`
 		}
-		if err := netease("/api/cloudsearch/pc?"+url.Values{"s": {query}, "type": {"1"}, "limit": {"10"}}.Encode(), &found); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := neteaseWithContext(attempt, "/api/cloudsearch/pc?"+url.Values{"s": {query}, "type": {"1"}, "limit": {"10"}}.Encode(), &found); err != nil {
 			return nil
 		}
 		candidates := make([]Track, 0, len(found.Result.Songs))

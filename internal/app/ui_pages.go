@@ -153,14 +153,24 @@ func (a *app) playlistCard(c *ui.Context, pl *spotify.Playlist) (ui.Color, bool)
 // coverFill fills its parent with a cover, its corners rounded by radius.
 // The cover rounds itself rather than its parent clipping it: a clip moved
 // by a transform, as a card lifting under the pointer, is drawn on the CPU.
-func (a *app) coverFill(c *ui.Context, url string, px int, radius float32) {
-	bmp := bitmap(a.art.get(spotify.Sized(url, px), false))
+func (a *app) coverFill(c *ui.Context, url string, px int, radius float32) ui.Color {
 	box := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(radius)
+	// Shelves build every card, even beyond both scroll viewports. Fetch
+	// about one card ahead and use the same lookup for the page tint.
+	if !box.InViewMargin(220) {
+		return ui.Color{}
+	}
+	art := a.art.get(spotify.Sized(url, px), false)
+	bmp := bitmap(art)
 	in := artIn(box, bmp)
 	if in < 1 {
 		box.Background(a.pal.hover)
 	}
 	box.Children(func() { artImage(c, bmp, radius, in) })
+	if art != nil && !art.failed {
+		return art.tint
+	}
+	return ui.Color{}
 }
 
 // listArt fills its parent with pl's cover, the liked songs' drawn as
@@ -170,9 +180,7 @@ func (a *app) listArt(c *ui.Context, pl *spotify.Playlist, px int, radius float3
 		likedArt(c, radius, float32(px)/6)
 		return ui.Hex("#5038a0")
 	}
-	url := a.playlistCoverURL(pl)
-	a.coverFill(c, url, px, radius)
-	return a.coverTint(url, px)
+	return a.coverFill(c, a.playlistCoverURL(pl), px, radius)
 }
 
 // coverPlayButton plays a playlist from its card, without opening it.
@@ -208,10 +216,10 @@ func (a *app) chartCard(c *ui.Context, pl *spotify.Playlist) (ui.Color, bool) {
 	card := ui.ButtonBase(c).Gap(14).Padding(12).AlignItems(ui.Center).FocusRing(false).Label(pl.Name)
 	hovered := card.Hovered()
 	a.styleBorderlessCard(card, 14, hovered)
-	cover := a.playlistCoverURL(pl)
+	var tint ui.Color
 	card.Children(func() {
 		ui.Box(c).Size(84, 84).Radius(9).Shadow(0, 3, 10, -2, p.cardShade).Children(func() {
-			a.coverFill(c, cover, 200, 9)
+			tint = a.coverFill(c, a.playlistCoverURL(pl), 200, 9)
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(5).Children(func() {
 			ui.Text(c, pl.Name).FontSize(14).FontWeight(700).SingleLine()
@@ -229,7 +237,7 @@ func (a *app) chartCard(c *ui.Context, pl *spotify.Playlist) (ui.Color, bool) {
 	if card.Clicked() {
 		a.open(route{page: pagePlaylist, playlist: pl.ID})
 	}
-	return a.coverTint(cover, 200), hovered
+	return tint, hovered
 }
 
 func (a *app) playlistPage(c *ui.Context) {

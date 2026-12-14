@@ -40,7 +40,8 @@ func TestFusionLineOnlyMotion(t *testing.T) {
 // Chinese translations previously stayed static; they now progress within the original sung interval.
 func TestFusionTranslationMotion(t *testing.T) {
 	original := lyrics.Line{At: time.Second, End: 8 * time.Second, Text: "ありがとう", Words: []lyrics.Word{{Text: "ありが", Start: 2 * time.Second, End: 4 * time.Second}, {Text: "とう", Start: 4 * time.Second, End: 6 * time.Second}}}
-	translated := fusionTranslationLine(original, "谢谢你一直在我身边")
+	var cache fusionTranslationCache
+	translated := cache.line(original, "谢谢你一直在我身边")
 	if translated.At != 2*time.Second || translated.End != 6*time.Second || len(translated.Words) == 0 || translated.Timed {
 		t.Fatalf("translation did not follow the original interval: %+v", translated)
 	}
@@ -51,9 +52,56 @@ func TestFusionTranslationMotion(t *testing.T) {
 	if before != 0 || during <= 0 || during >= 1 || lift <= 0 || after != 1 || settled != 0 {
 		t.Fatal("translation sweep or lift did not advance and settle")
 	}
-	original.Unsynced, original.Words = true, nil
-	if len(fusionTranslationLine(original, "谢谢你").Words) != 0 {
+	original.Words[0].Start = 3 * time.Second
+	original.Words[1].End = 7 * time.Second
+	retimed := cache.line(original, translated.Text)
+	if len(retimed.Words) == 0 || retimed.Words[0].Start != 3*time.Second || retimed.End != 7*time.Second {
+		t.Fatal("repeated translation retained an earlier sung interval")
+	}
+	replaced := cache.line(original, "换一句")
+	if len(replaced.Words) != 3 || replaced.Words[0].Text != "换" {
+		t.Fatal("updated translation used stale words")
+	}
+	original.Unsynced = true
+	if len(cache.line(original, replaced.Text).Words) != 0 {
 		t.Fatal("invented translation timing for unsynced lyrics")
+	}
+}
+
+// A refreshed lyric sheet of the same length must immediately switch between instrumental, preview and translation modes.
+func TestFusionRefreshReplacesCaptionMode(t *testing.T) {
+	a := newTestApp()
+	a.pl.Cue([]spotify.Track{{ID: "refresh", Name: "Song"}})
+	a.pl.Hold(time.Second)
+	set := func(first, second string) fusionCaption {
+		a.fusion.lines = []lyrics.Line{
+			{At: 0, End: 4 * time.Second, Text: first, Translation: "译文"},
+			{At: 4 * time.Second, End: 8 * time.Second, Text: second},
+		}
+		return a.fusionCurrent()
+	}
+	if got := set("纯音乐，请欣赏", "纯音乐，请欣赏"); got.line.Text != fusionWaitingNotes {
+		t.Fatal("instrumental notice became a lyric")
+	}
+	if got := set("第一句", "下一句"); !got.preview || got.detail != "下一句" {
+		t.Fatal("new lyrics did not show the next line")
+	}
+	if got := set("Hello", "World"); got.preview || got.detail != "译文" {
+		t.Fatal("new language did not restore translation")
+	}
+}
+
+// Duplicate translations ignore Unicode spaces and letter case, but a changed word or punctuation must still show.
+func TestFusionTranslationWhitespace(t *testing.T) {
+	line := lyrics.Line{Text: "K  eep\t歌 🎵", Translation: " KEEP\u3000歌🎵 "}
+	if visibleFusionTranslation(line, false, false) != "" {
+		t.Fatal("displayed the same lyric twice")
+	}
+	for _, tr := range []string{"Keep 歌 🎵！", "Keep 新歌 🎵", "Keep 歌"} {
+		line.Translation = tr
+		if visibleFusionTranslation(line, false, false) != tr {
+			t.Fatalf("lost translation %q", tr)
+		}
 	}
 }
 

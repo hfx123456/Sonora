@@ -51,12 +51,16 @@ func (motion *fusionCaptionMotion) pulse(now time.Time, still bool) float32 {
 
 func fusionWordOffsets(text string, words []lyrics.Word) []int {
 	offsets := make([]int, len(words))
-	cursor := 0
+	cursor, units := 0, 0
 	for index, word := range words {
 		if offset := strings.Index(text[cursor:], word.Text); offset >= 0 {
-			cursor += offset + len(word.Text)
+			end := cursor + offset + len(word.Text)
+			for _, r := range text[cursor:end] {
+				units += utf16.RuneLen(r)
+			}
+			cursor = end
 		}
-		offsets[index] = len(utf16.Encode([]rune(text[:cursor])))
+		offsets[index] = units
 	}
 	return offsets
 }
@@ -131,14 +135,24 @@ func fusionWordMotion(word lyrics.Word, position time.Duration) (progress, pulse
 	return progress, pulse
 }
 
-func fusionTranslationLine(original lyrics.Line, text string) lyrics.Line {
+// Only the sung interval and the translation determine the generated
+// word timings. Keep one line, shared by the panel and floating lyrics.
+type fusionTranslationCache struct {
+	last lyrics.Line
+}
+
+func (cache *fusionTranslationCache) line(original lyrics.Line, text string) lyrics.Line {
 	line := lyrics.Line{Text: text, At: original.At, End: original.End, Unsynced: original.Unsynced}
 	if len(original.Words) > 0 {
 		line.At = original.Words[0].Start
 		line.End = original.Words[len(original.Words)-1].End
 	}
 	if !line.Unsynced && !lyrics.IsCredit(original.Text) && line.End > line.At {
+		if last := cache.last; last.Text == text && last.At == line.At && last.End == line.End {
+			return last
+		}
 		line.Words = lyrics.SpreadWords(text, line.At, line.End)
+		cache.last = line
 	}
 	return line
 }
@@ -204,7 +218,7 @@ func (a *app) fusionAnimatedCaption(c *ui.Context, originalSize, detailSize floa
 				if caption.preview {
 					a.fusionSingleLine(c, lyrics.Line{Text: caption.detail}, caption.position, detailSize, white.Alpha(.65), dim, outline, false, fitWidth)
 				} else if caption.detail != "" {
-					translated := fusionTranslationLine(caption.line, caption.detail)
+					translated := a.fusion.translation.line(caption.line, caption.detail)
 					a.fusionSingleLine(c, translated, caption.position, detailSize, white.Alpha(.86), white.Alpha(.38), outline, !still, fitWidth)
 				}
 			})

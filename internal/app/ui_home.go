@@ -454,12 +454,7 @@ func (a *app) itemArt(c *ui.Context, it *spotify.HomeItem, px int, radius float3
 		likedArt(c, radius, float32(px)/6)
 		return ui.Hex("#5038a0")
 	}
-	url := a.itemCover(it)
-	a.coverFill(c, url, px, radius)
-	if art := a.art.get(spotify.Sized(url, px), false); art != nil && !art.failed {
-		return art.tint
-	}
-	return ui.Color{}
+	return a.coverFill(c, a.itemCover(it), px, radius)
 }
 
 // likedArt is the cover of the liked songs, as Spotify's: a heart on violet

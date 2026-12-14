@@ -36,6 +36,9 @@ func seedTestArtColor(a *app, url string, c color.NRGBA) ui.Color {
 func TestHoverChangesPageTintAcrossPages(t *testing.T) {
 	a := newTestApp()
 	a.settings = defaultSettings()
+	// A slow race build could sweep the seeded covers before the last hover.
+	now := time.Unix(1e9, 0)
+	a.art.now, a.art.swept = func() time.Time { return now }, now
 	cPurple := seedTestArtColor(a, "https://example.com/p.jpg", color.NRGBA{R: 110, G: 45, B: 165, A: 255})
 	cTeal := seedTestArtColor(a, "https://example.com/t.jpg", color.NRGBA{R: 15, G: 135, B: 145, A: 255})
 	cRed := seedTestArtColor(a, "https://example.com/r.jpg", color.NRGBA{R: 185, G: 35, B: 50, A: 255})

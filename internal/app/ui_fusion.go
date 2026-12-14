@@ -219,7 +219,7 @@ func (a *app) fusionPanel(c *ui.Context) {
 					a.toggleFusionPanel()
 				}
 			})
-			if len(a.fusion.lines) == 0 || fusionInstrumentalNotice(a.fusion.lines) {
+			if len(a.fusion.lines) == 0 || a.fusion.describeText().instrumental {
 				caption := a.fusionCurrent()
 				ui.Column(c).Grow(1).Center().Padding(30).Gap(14).Children(func() {
 					ui.Icon(c, iconFusion).Size(32, 32).TextColor(white.Alpha(0.35))
@@ -272,7 +272,7 @@ func (a *app) fusionLines(c *ui.Context) {
 	position := a.fusionPosition()
 	current := lyrics.Index(a.fusion.lines, position)
 	state := &a.fusion
-	chinese := fusionChinese(state.lines)
+	chinese := state.describeText().chinese
 	var active ui.Element
 	scroll := ui.Scroll(c.Key("fusion-lines")).Grow(1).TrackScroll(&state.scroll)
 	scroll.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: ui.Transparent, At: 0}, {Color: white, At: 0.07}, {Color: white, At: 0.84}, {Color: ui.Transparent, At: 1}}})
@@ -306,7 +306,7 @@ func (a *app) fusionLines(c *ui.Context) {
 							translationColor = white.Alpha(0.62)
 						}
 						if index == current && !line.Unsynced {
-							a.fusionWords(c, fusionTranslationLine(line, translation), 16, 400, white.Alpha(.30), white.Alpha(.86), !a.settings.FusionStatic)
+							a.fusionWords(c, state.translation.line(line, translation), 16, 400, white.Alpha(.30), white.Alpha(.86), !a.settings.FusionStatic)
 						} else {
 							ui.Text(c, translation).Font(a.fusionFontForText(translation)).FontSize(16).FontWeight(400).LineHeight(1.4).TextColor(translationColor)
 						}
@@ -361,7 +361,7 @@ func (a *app) fusionWindowSize() (int, int) {
 	if a.settings.FusionMode == "capsule" {
 		width, height = float32(a.fusionIslandWidth()), 84
 		secondRow := a.fusionCurrent().detail != ""
-		if !secondRow && !a.settings.FusionHideTranslation && !fusionChinese(a.fusion.lines) {
+		if !secondRow && !a.settings.FusionHideTranslation && !a.fusion.describeText().chinese {
 			for _, line := range a.fusion.lines {
 				if visibleFusionTranslation(line, false, false) != "" {
 					secondRow = true

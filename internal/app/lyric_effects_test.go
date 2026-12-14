@@ -24,6 +24,31 @@ func TestLyricWordRanges(t *testing.T) {
 	}
 }
 
+// A same-track lyric refresh must replace the timed translation and discard old transcript measurements.
+func TestLyricPaneRefresh(t *testing.T) {
+	var cache lyricPaneCache
+	lines := []lyrics.Line{{Text: "Moonlight", Translation: "月光", End: 2 * time.Second}}
+	cache.update(lines, 0)
+	cache.rows.fit("song", lines, 350)
+	if len(cache.translation) == 0 || len(cache.words) == 0 {
+		t.Fatal("missing generated timings")
+	}
+	before := &cache.translation[0]
+	cache.update(lines, 0)
+	if &cache.translation[0] != before || len(cache.rows.lines) == 0 {
+		t.Fatal("unchanged line was rebuilt")
+	}
+	refreshed := []lyrics.Line{{Text: "Moonlight", Translation: "月光", At: time.Second, End: 3 * time.Second}}
+	cache.update(refreshed, 0)
+	if len(cache.translation) == 0 || cache.translation[0].Start != time.Second || cache.rows.lines != nil {
+		t.Fatal("old translation or transcript survived a refresh")
+	}
+	cache.update(refreshed, -1)
+	if cache.translation != nil || cache.words != nil {
+		t.Fatal("seeking before the first line retained the previous timings")
+	}
+}
+
 // Clicking a lyric with the custom ink renderer still seeks to that line's timestamp.
 func TestKaraokeLineClickSeeks(t *testing.T) {
 	a := newTestApp()

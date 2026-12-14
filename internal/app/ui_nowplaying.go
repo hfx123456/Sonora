@@ -367,12 +367,44 @@ func (a *app) paneTab(c *ui.Context, i int, label string) {
 
 func (a *app) nowPlayingLyrics(tr *spotify.Track) ([]lyrics.Line, bool) {
 	lines, loaded := a.pl.Lyrics()
-	if tr != nil && a.fusion.key == fusionTrackKey(tr) && len(a.fusion.lines) > 0 && !fusionInstrumentalNotice(a.fusion.lines) {
+	if tr != nil && a.fusion.key == fusionTrackKey(tr) && len(a.fusion.lines) > 0 && !a.fusion.describeText().instrumental {
 		if len(lines) == 0 || (lines[0].Unsynced && !a.fusion.lines[0].Unsynced) || hasFusionTranslation(a.fusion.lines) || !hasFusionTranslation(lines) {
 			return a.fusion.lines, true
 		}
 	}
 	return lines, loaded
+}
+
+// lyricPaneCache belongs to the scroll view. Keep timings only for the
+// sung line and release transcript measurements when the lyrics change.
+type lyricPaneCache struct {
+	lines              []lyrics.Line
+	rows               lyricRows
+	index              int
+	words, translation []lyrics.Word
+}
+
+func (t *lyricPaneCache) update(lines []lyrics.Line, i int) {
+	// Loaded lyrics are immutable. Even a refresh on the same track
+	// replaces the slice and can change timings without changing text.
+	if len(t.lines) != len(lines) || len(lines) > 0 && &t.lines[0] != &lines[0] {
+		*t = lyricPaneCache{lines: lines, index: -1}
+	}
+	if t.index == i {
+		return
+	}
+	t.index, t.words, t.translation = i, nil, nil
+	if i < 0 {
+		return
+	}
+	l := lines[i]
+	t.words = l.Words
+	if len(t.words) == 0 && !l.Unsynced && !lyrics.IsCredit(l.Text) {
+		t.words = stageLineWords(lines, i)
+	}
+	if l.Translation != "" {
+		t.translation = stageTranslationWords(lines, i, t.words)
+	}
 }
 
 func (a *app) lyricsPane(c *ui.Context, tr *spotify.Track, h float32) {
@@ -428,6 +460,8 @@ func (a *app) lyricsPane(c *ui.Context, tr *spotify.Track, h float32) {
 	lag := a.lyricGlide.step(c, &a.lyricScroll)
 
 	scroll := ui.Scroll(c.Key("lyrics")).Grow(1).TrackScroll(&a.lyricScroll).Padding(0, 8, h*0.5, 0)
+	cache := ui.Local(scroll, "lyrics", func() lyricPaneCache { return lyricPaneCache{} })
+	cache.update(lines, cur)
 	// Long lyrics, as an episode's transcript, thousands of lines, are built
 	// only about what shows, and the lines above and below make room as
 	// tall as they are (lyricRows).
@@ -435,7 +469,7 @@ func (a *app) lyricsPane(c *ui.Context, tr *spotify.Track, h float32) {
 	var rows *lyricRows
 	box := scroll.Bounds()
 	if len(lines) > lyricsAll {
-		rows = &a.lyricRows
+		rows = &cache.rows
 		rows.fit(trackKey, lines, box.W)
 		view := box.H
 		if view <= 0 {
@@ -481,21 +515,17 @@ func (a *app) lyricsPane(c *ui.Context, tr *spotify.Track, h float32) {
 						text.Blur(min(1.5, float32(math.Abs(float64(i-cur)))*.45)).Cache()
 					}
 					text.Children(func() {
-						words := l.Words
-						if on && len(words) == 0 && !l.Unsynced && !lyrics.IsCredit(l.Text) {
-							words = stageLineWords(lines, i)
-						}
-						if on && len(words) > 0 {
+						if on && len(cache.words) > 0 {
 							activeLine := l
-							activeLine.Words = words
+							activeLine.Words = cache.words
 							karaokeText(c.Key("words"), activeLine, ui.Font{Family: c.Theme().Font, Size: 30, Weight: 800, LineHeight: 1.25},
 								white.Alpha(.38), white, a.lyricsPosition, pl.Playing, c.Preferences().ReduceMotion)
 						} else {
 							ui.Text(c, l.Text).FontSize(30).FontWeight(800).LineHeight(1.25).LetterSpacing(-0.4).TextColor(white)
 						}
 						if l.Translation != "" {
-							if trWords := stageTranslationWords(lines, i, words); on && len(trWords) > 0 {
-								trLine := lyrics.Line{Text: l.Translation, At: l.At, End: l.End, Words: trWords}
+							if on && len(cache.translation) > 0 {
+								trLine := lyrics.Line{Text: l.Translation, At: l.At, End: l.End, Words: cache.translation}
 								karaokeText(c.Key("translation"), trLine, ui.Font{Family: c.Theme().Font, Size: 17, Weight: 600, LineHeight: 1.35},
 									white.Alpha(.34), white.Alpha(.88), a.lyricsPosition, pl.Playing, c.Preferences().ReduceMotion)
 							} else {

@@ -2,6 +2,7 @@ package player
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,29 @@ import (
 
 	"vinyl/internal/spotify"
 )
+
+// A short range must discard the whole prefetch, and oversized starts must wait for ordinary playback requests.
+func TestPrefetchRejectsIncompleteOrOversizedStart(t *testing.T) {
+	var hits atomic.Int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		rw.WriteHeader(http.StatusPartialContent)
+		rw.Write([]byte("short"))
+	}))
+	defer cdn.Close()
+	var w Web
+	prefetch := func(size int) {
+		w.Prefetch(&spotify.Media{Manifest: fmt.Sprintf("#EXTM3U\n#EXT-X-BYTERANGE:%d@0\n%s\n", size, cdn.URL)})
+	}
+	prefetch(maxHeadBytes + 1)
+	if hits.Load() != 0 {
+		t.Fatal("an oversized start was downloaded speculatively")
+	}
+	prefetch(1024)
+	if hits.Load() == 0 || w.head(cdn.URL) != nil {
+		t.Fatal("an incomplete start must leave the CDN responsible for playback")
+	}
+}
 
 // The start of a file fetched ahead answers the page's first requests for
 // it without the CDN, as the parts they ask for; later parts still come from

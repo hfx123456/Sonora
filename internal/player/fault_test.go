@@ -81,7 +81,7 @@ func TestThrottledLicenceWaits(t *testing.T) {
 	for len(ch) > 0 {
 		next(t, ch)
 	}
-	if p.Err() != "Spotify 暂时限流，稍后重试" || !p.Playing() || p.Current().ID != "1" {
+	if !p.waiting || p.Err() == "" || !p.Playing() || p.Current().ID != "1" {
 		t.Fatalf("throttled: err %q, playing %v, track %s", p.Err(), p.Playing(), p.Current().ID)
 	}
 	if len(*waits) != 1 || asked != 1 {
@@ -105,7 +105,7 @@ func TestThrottledMediaWaits(t *testing.T) {
 	resolve = func(string) (*spotify.Media, error) { return nil, &spotify.Throttled{Wait: 3 * time.Second} }
 	p.Next()
 	next(t, ch)
-	if p.Current().ID != "2" || p.Err() != "Spotify 暂时限流，稍后重试" || len(*waits) != 1 {
+	if p.Current().ID != "2" || !p.waiting || p.Err() == "" || len(*waits) != 1 {
 		t.Fatalf("track %s, err %q, %d waits", p.Current().ID, p.Err(), len(*waits))
 	}
 }
@@ -144,6 +144,125 @@ func TestThrottleFallsBackToAlternativeSourceWhenConfigured(t *testing.T) {
 	next(t, ch)
 	if fallbackCalls != 2 || spotifyCalls != 0 {
 		t.Fatalf("during cooldown expected fallback-first without Spotify call: fallbackCalls=%d spotifyCalls=%d", fallbackCalls, spotifyCalls)
+	}
+}
+
+// A failed alternate lookup or a prefetched manifest used to bypass the licence cooldown on Next.
+func TestThrottledSkipWaitsForOriginalDeadline(t *testing.T) {
+	ch, p, waits := licensed(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	var deadlines []time.Time
+	p.OnSpotifyThrottle = func(until time.Time) { deadlines = append(deadlines, until) }
+	p.ResolveSpotifyFallback = func(context.Context, spotify.Track) (*spotify.Media, error) {
+		return nil, errors.New("no match")
+	}
+	var requests int
+	original := resolve
+	resolve = func(uri string) (*spotify.Media, error) {
+		requests++
+		return original(uri)
+	}
+	fails(t, ch, p, "1")
+	next(t, ch)
+	if len(deadlines) != 1 || len(*waits) != 1 || !p.waiting || p.Loading() {
+		t.Fatalf("first miss: deadlines=%v waits=%d waiting=%t loading=%t", deadlines, len(*waits), p.waiting, p.Loading())
+	}
+	p.upNext.id, p.upNext.m, p.upNext.at = "2", &spotify.Media{Manifest: "cached"}, time.Now()
+	p.Next()
+	next(t, ch)
+	p.Next()
+	next(t, ch)
+	if len(*waits) != 3 || requests != 0 || p.Ready() || !p.waiting || p.Current().ID != "3" ||
+		len(deadlines) != 1 || !p.spotifyThrottleUntil.Equal(deadlines[0]) {
+		t.Fatalf("cooldown bypassed: requests=%d ready=%t waits=%d deadlines=%v", requests, p.Ready(), len(*waits), deadlines)
+	}
+	for _, stale := range (*waits)[:2] {
+		stale()
+		next(t, ch)
+	}
+	if !p.waiting || p.Current().ID != "3" {
+		t.Fatal("stale retry changed the current song")
+	}
+	(*waits)[2]()
+	next(t, ch)
+	next(t, ch)
+	if requests != 1 || !p.Ready() || p.Current().ID != "3" {
+		t.Fatalf("retry: requests=%d ready=%t song=%s", requests, p.Ready(), p.Current().ID)
+	}
+}
+
+// Changing songs cancels the old provider lookup, even when it returns a playable result late.
+func TestThrottledSkipCancelsOldLookup(t *testing.T) {
+	ch, p, _ := licensed(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	p.ResolveSpotifyFallback = func(ctx context.Context, tr spotify.Track) (*spotify.Media, error) {
+		if tr.ID == "1" {
+			started <- ctx
+			<-release
+		}
+		return &spotify.Media{File: "http://fallback.example/" + tr.ID}, nil
+	}
+	fails(t, ch, p, "1")
+	old := <-started
+	p.Next()
+	next(t, ch)
+	cancelled := errors.Is(old.Err(), context.Canceled)
+	close(release)
+	next(t, ch)
+	if !cancelled || p.media == nil || p.media.File != "http://fallback.example/2" || p.Current().ID != "2" {
+		t.Fatalf("stale lookup: cancelled=%t media=%v track=%s", cancelled, p.media, p.Current().ID)
+	}
+}
+
+// A provider's own 429 must not block the next Spotify song.
+func TestExternalThrottleDoesNotBlockSpotify(t *testing.T) {
+	ch, p, waits := licensed(t, func(http.ResponseWriter, *http.Request) {})
+	p.ResolveNetEase = func(context.Context, spotify.Track) (*spotify.Media, error) {
+		return nil, &spotify.Throttled{Provider: "网易云", Wait: time.Minute}
+	}
+	p.PlayQueue([]spotify.Track{{ID: "netease:1"}, {ID: "2"}}, 0)
+	next(t, ch)
+	if !p.waiting || len(*waits) != 1 {
+		t.Fatal("missing provider backoff")
+	}
+	p.Next()
+	next(t, ch)
+	if p.Current().ID != "2" || !p.Ready() || p.waiting {
+		t.Fatal("external provider blocked Spotify")
+	}
+}
+
+// A long licence wait used to keep the browser alive even when there was no audio to play.
+func TestThrottledReleaseAndResume(t *testing.T) {
+	ch, p, waits := licensed(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	defer p.CloseWeb()
+	p.NewWeb = func() (*Web, error) {
+		return &Web{cmds: make(chan string, 64), vol: make(chan float64, 1), outs: map[int]*webOut{}}, nil
+	}
+	p.out.Seek(21 * time.Second)
+	fails(t, ch, p, "1")
+	if p.idle == nil || len(*waits) != 1 {
+		t.Fatal("no idle release or retry scheduled")
+	}
+	old := p.Web
+	p.releaseIdle(p.idleGen)
+	p.ApplyConnect(*p.Current(), -1, false)
+	if p.Web != nil || !p.waiting || !p.Playing() || p.Loading() || len(*waits) != 1 {
+		t.Fatal("idle release or Connect refresh interrupted the cooldown")
+	}
+	(*waits)[0]()
+	next(t, ch)
+	next(t, ch)
+	if p.Web == old || !p.Ready() || !p.Playing() || p.Position() != 21*time.Second {
+		t.Fatalf("did not resume from saved position: ready=%t position=%v", p.Ready(), p.Position())
 	}
 }
 

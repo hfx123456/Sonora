@@ -281,6 +281,7 @@ func (a *app) artistCard(c *ui.Context, ar *spotify.ArtistCard) (ui.Color, bool)
 	card := ui.ButtonBase(c).Column().Gap(10).Padding(10).AlignItems(ui.Stretch).FocusRing(false).Label(ar.Name)
 	hovered := card.Hovered()
 	a.styleBorderlessCard(card, 12, hovered)
+	var tint ui.Color
 	card.Children(func() {
 		art := ui.Box(c).AspectRatio(1).Radius(999)
 		lift := ui.Pose{}
@@ -291,7 +292,7 @@ func (a *app) artistCard(c *ui.Context, ar *spotify.ArtistCard) (ui.Color, bool)
 			art.Shadow(0, 2, 8, -2, p.cardShade)
 		}
 		art.AnimatePose(lift, ui.Snappy)
-		art.Children(func() { a.coverFill(c, ar.Avatar, 320, 999) })
+		art.Children(func() { tint = a.coverFill(c, ar.Avatar, 320, 999) })
 		ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, ar.Name).FontSize(13).FontWeight(500).SingleLine()
 			ui.Text(c, "艺人").FontSize(12).TextColor(p.muted)
@@ -300,7 +301,7 @@ func (a *app) artistCard(c *ui.Context, ar *spotify.ArtistCard) (ui.Color, bool)
 	if card.Clicked() {
 		a.openArtist(ar.ID)
 	}
-	return a.coverTint(ar.Avatar, 320), hovered
+	return tint, hovered
 }
 
 // artistRow lists artists as cards, as many as fit across, in one row.

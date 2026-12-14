@@ -21,6 +21,24 @@ func (o *connectTestOutput) OnEnd(func()) func()     { return func() {} }
 func (o *connectTestOutput) SetVolume(float64)       {}
 func (o *connectTestOutput) Close()                  { close(o.closed) }
 
+// Remote playback used to cancel idle cleanup and leave both local browser pages running.
+func TestMirrorConnectReleasesPages(t *testing.T) {
+	p := New(func(func()) {})
+	defer p.CloseWeb()
+	audioClosed, videoClosed := false, false
+	p.Web = &Web{stopBrowser: func() { audioClosed = true }}
+	p.Video = &Web{stopBrowser: func() { videoClosed = true }}
+	track := spotify.Track{ID: "remote", Duration: 60000}
+	p.MirrorConnect(track, 12*time.Second, true)
+	if !p.IsRemote() || !p.Playing() || !audioClosed || !videoClosed || p.Web != nil || p.Video != nil {
+		t.Fatal("remote output must keep playing without holding local pages")
+	}
+	p.MirrorConnect(track, 23*time.Second, false)
+	if !p.IsRemote() || p.Playing() || p.Position() != 23*time.Second {
+		t.Fatal("closing the local pages broke remote updates")
+	}
+}
+
 // Mirroring another device closes real audio and never asks for a local media source.
 func TestConnectMirrorStopsLocalAudio(t *testing.T) {
 	p := New(func(func()) {})

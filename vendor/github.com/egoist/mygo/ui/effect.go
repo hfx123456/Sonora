@@ -69,6 +69,13 @@ func (p *Painter) paintEffect(e *node) bool {
 	if e.effect == nil && e.blur <= 0 && e.cache == nil || e.effecting {
 		return false
 	}
+	if e.st.grouped {
+		// A fade can end directly in a cached blur, without an opaque
+		// frame to drop the group. Its two scenes and differ may still
+		// hold every glyph and clip of the animated content.
+		e.st.effectLayer = nil
+		e.st.grouped = false
+	}
 	// A blur reaches 3 sigma: as far as it shows.
 	m := Point{3 * e.blur, 3 * e.blur}
 	if e.effect != nil {
@@ -164,8 +171,10 @@ func (p *Painter) layer(e *node, from Rect, s float32) (cv *Canvas, x0, y0 float
 	case cv.img.W < w || cv.img.H < h || cv.img.W-w >= 2*effectLayerStep || cv.img.H-h >= 2*effectLayerStep:
 		cv.resize(layerSide(w), layerSide(h))
 	}
-	// Drawn anew whenever it shows, unless kept (Cache).
-	cv.img.Transient = e.cache == nil
+	// Even Cache paints a fresh scene whenever the layer shows (see
+	// keptLayer.draw). The renderer can drop an offscreen texture and
+	// rebuild it from that scene without invalidating the cached version.
+	cv.img.Transient = true
 	return cv, x0, y0, w, h
 }
 

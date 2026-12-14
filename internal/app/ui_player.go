@@ -475,10 +475,10 @@ func (a *app) playerBar(c *ui.Context) {
 				ui.Column(c).Shrink(1).MinWidth(0).Gap(3).Children(func() {
 					a.trackTitleLink(c.Key("title"), tr, 13.5, 600, 0, p.text, p.text)
 					switch {
-					case pl.Loading():
-						ui.Text(c, "正在缓冲…").FontSize(12).TextColor(p.muted).SingleLine()
 					case pl.Err() != "":
 						ui.Text(c, pl.Err()).FontSize(12).TextColor(p.accent).SingleLine()
+					case pl.Loading():
+						ui.Text(c, "正在缓冲…").FontSize(12).TextColor(p.muted).SingleLine()
 					default:
 						a.artistLinks(c.Key("by"), tr.Artists, 12, p.muted, p.text)
 					}

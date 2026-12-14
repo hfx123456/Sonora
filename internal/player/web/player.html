@@ -150,13 +150,14 @@ window.vinyl = {
     document.body.append(a);
     const hls = file ? native(a, [], () => {}) : keySystem === 'com.apple.fps.1_0' ? nativeFairPlay(gen, a) : new Hls({
       emeEnabled: true,
-      maxBufferLength: 30,
-      maxMaxBufferLength: 60,
-      // A video's 30 seconds take megabytes; its size no larger than it
-      // shows.
-      maxBufferSize: (videoPage ? 60 : 2) * 1024 * 1024,
+      // The hidden audio page handles small fMP4 segments and has no UI
+      // to paint. Avoid a separate JS worker for every song.
+      enableWorker: videoPage,
+      maxBufferLength: videoPage ? 30 : 24,
+      maxMaxBufferLength: videoPage ? 60 : 30,
+      maxBufferSize: (videoPage ? 60 : 1) * 1024 * 1024,
       capLevelToPlayerSize: videoPage,
-      backBufferLength: 30,
+      backBufferLength: videoPage ? 30 : 10,
       drmSystems: { [keySystem]: { licenseUrl: '/license?gen=' + gen, serverCertificateUrl: '/cert?gen=' + gen } },
     });
     // tries counts the recoveries, four at most; want is whether to play;

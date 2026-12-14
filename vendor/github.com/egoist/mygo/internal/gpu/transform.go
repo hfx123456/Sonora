@@ -27,9 +27,12 @@ type clipMaskSlot struct {
 	slot  int
 }
 
-// idleMaskBytes is how much memory the masks no clip of the frame uses
-// keep, the least recently used dropped first.
-const idleMaskBytes = 32 << 20
+// Leave room for masks alternating between adjacent frames, but don't
+// retain a whole song's worth of old sweep masks in each builder.
+const (
+	idleMaskBytes = 32 << 20
+	coldMaskBytes = 1 << 20
+)
 
 func (b *Builder) prepare(in *Instance, m scene.Affine, c *clip) bool {
 	b.preparedMask = 0
@@ -249,8 +252,9 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
 	}
 	area := image.Rect(int(c.scissor.Left), int(c.scissor.Top), int(c.scissor.Right), int(c.scissor.Bottom))
 	// The mask of the same clip, in this frame or an earlier one; else
-	// the one the clip in its place had last frame, which it most likely
-	// is, changed; else a new one.
+	// the last one the clip in its place used. A lyric transition can
+	// skip many frames between uses of the same slot. Never overwrite
+	// a mask already referenced by a batch in this frame.
 	found, reuse := -1, -1
 	for i := range b.maskSlots {
 		m := &b.maskSlots[i]
@@ -260,7 +264,7 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
 			found = i
 			break
 		}
-		if reuse < 0 && m.frame == b.frame-1 && m.slot == c.maskSlot {
+		if reuse < 0 && m.slot == c.maskSlot && m.frame < b.frame {
 			reuse = i
 		}
 	}
@@ -272,7 +276,13 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
 		}
 		m := &b.maskSlots[found]
 		m.area = maskArea(area, m.image, b.stack[0].scissor)
-		m.image = raster.ClipMask(m.image, shapes, m.area)
+		pixels := m.area
+		// The shader samples in normalized coordinates over the full area.
+		// A vertical fade on a list needs just one texel per row.
+		if uniformMaskRows(shapes, pixels) {
+			pixels.Max.X = pixels.Min.X + 1
+		}
+		m.image = raster.ClipMask(m.image, shapes, pixels)
 		m.keep(shapes)
 	}
 	m := &b.maskSlots[found]
@@ -280,6 +290,36 @@ func (b *Builder) clipTexture(c *clip, shapes []scene.ClipShape) uintptr {
 	c.maskArea = m.area
 	c.maskTexture = b.imageTexture(m.image)
 	return c.maskTexture
+}
+
+// uniformMaskRows requires every clip to cover the full width. Even a
+// fractional left or right edge can change coverage in the outer columns.
+func uniformMaskRows(shapes []scene.ClipShape, area image.Rectangle) bool {
+	if area.Dx() <= 1 {
+		return false
+	}
+	for i := range shapes {
+		c := &shapes[i]
+		t := c.Transform
+		if c.Mask != nil || c.Radii != [4]float32{} ||
+			t.Set && (t.B != 0 || t.C != 0 || t.Perspective() || t.A <= 0 || t.D <= 0) {
+			return false
+		}
+		r := t.Bounds(c.Rect)
+		if r.X > float32(area.Min.X) || r.X+r.W < float32(area.Max.X) {
+			return false
+		}
+		switch c.Paint {
+		case scene.PaintSolid:
+		case scene.PaintLinear, scene.PaintOklab, scene.PaintLinearStops, scene.PaintLinearStopsOklab:
+			if c.Gradient[0] != c.Gradient[2] {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // maskArea returns the frame pixels to rasterize a clip's mask into,
@@ -343,6 +383,7 @@ func (m *clipMaskSlot) keep(shapes []scene.ClipShape) {
 // beyond idle bytes of them.
 func (b *Builder) dropIdleMasks(idle int) {
 	slices.SortFunc(b.maskSlots, func(x, y clipMaskSlot) int { return cmp.Compare(y.frame, x.frame) })
+	cold := coldMaskBytes
 	for i := range b.maskSlots {
 		m := &b.maskSlots[i]
 		if m.frame == b.frame {
@@ -350,10 +391,19 @@ func (b *Builder) dropIdleMasks(idle int) {
 		}
 		// The memory a mask keeps, which may be more than its pixels
 		// take up: Resize reuses it for smaller ones.
-		if idle -= cap(m.image.Pix); idle < 0 {
+		size := cap(m.image.Pix)
+		idle -= size
+		if b.frame-m.frame > 2 {
+			cold -= size
+		}
+		if idle < 0 || cold < 0 {
 			clear(b.maskSlots[i:])
 			b.maskSlots = b.maskSlots[:i]
 			return
 		}
 	}
 }
+
+// TrimIdleMasks releases masks unused by the latest frame when the window
+// stops drawing. Active clips keep their backing storage across a pause.
+func (b *Builder) TrimIdleMasks() { b.dropIdleMasks(0) }

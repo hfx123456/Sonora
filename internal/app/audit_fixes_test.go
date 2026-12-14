@@ -182,8 +182,8 @@ func TestExternalFallbackTransientErrorAndPrimaryThrottle(t *testing.T) {
 		},
 	)
 	var thr *spotify.Throttled
-	if !errors.As(err, &thr) {
-		t.Fatalf("expected *spotify.Throttled, got %v", err)
+	if !errors.As(err, &thr) || thr.Provider != "QQ 音乐" || thr.Wait != primary429.Wait {
+		t.Fatalf("primary provider or wait lost: %v", err)
 	}
 	if searchCalls != 0 {
 		t.Fatalf("expected 0 Spotify search calls on primary 429, got %d", searchCalls)
@@ -411,9 +411,13 @@ func TestPlaylistLocatePlayingScrollsToCurrentTrack(t *testing.T) {
 	}
 }
 
-// When Spotify is throttled (429), resolveSpotifyThrottledFallback must fall back to NetEase or QQ Music, probe the stream, and record a Spotify cooldown.
+// The app previously started without wiring up the player's fallback and cooldown callbacks.
 func TestSpotifyThrottleFallbackSwitchesToNetEaseAndQQ(t *testing.T) {
 	a := newTestApp()
+	a.configurePlaybackSources()
+	if a.pl.OnSpotifyThrottle == nil || a.pl.ResolveSpotifyFallback == nil {
+		t.Fatal("Spotify playback cannot use the alternative sources")
+	}
 	prevNESearch := searchNetEaseForSpotify
 	prevNEFetch := fetchNetEaseSongMedia
 	prevQQSearch := searchQQForSpotify
@@ -434,7 +438,7 @@ func TestSpotifyThrottleFallbackSwitchesToNetEaseAndQQ(t *testing.T) {
 		Duration: 252000,
 	}
 	// NetEase candidate returns a dead stream; QQ Music candidate succeeds.
-	searchNetEaseForSpotify = func(spotify.Track) []int64 { return []int64{1001} }
+	searchNetEaseForSpotify = func(context.Context, spotify.Track) []int64 { return []int64{1001} }
 	fetchNetEaseSongMedia = func(context.Context, string, int64) (*spotify.Media, error) {
 		return &spotify.Media{File: "http://dead.example/ne.mp3", Duration: 252 * time.Second}, nil
 	}
@@ -449,19 +453,43 @@ func TestSpotifyThrottleFallbackSwitchesToNetEaseAndQQ(t *testing.T) {
 		return nil
 	}
 
-	m, err := a.resolveSpotifyThrottledFallback(context.Background(), tr)
+	until := time.Now().Add(time.Hour)
+	a.pl.OnSpotifyThrottle(until)
+	m, err := a.pl.ResolveSpotifyFallback(context.Background(), tr)
 	if err != nil || m == nil || m.File != "http://ok.example/qq.m4a" {
 		t.Fatalf("expected QQ fallback stream after dead NetEase probe, got (%+v, %v)", m, err)
 	}
+	a.pl.Cue([]spotify.Track{tr})
+	a.pl.SetMedia(m)
 	if got := a.trackSourceDisplay(&tr); got != "Spotify（限流已切换 QQ 音乐）" {
 		t.Fatalf("trackSourceDisplay = %q, want %q", got, "Spotify（限流已切换 QQ 音乐）")
+	}
+	a.pl.SetMedia(&spotify.Media{Manifest: "#EXTM3U"})
+	if got := a.trackSourceDisplay(&tr); got != "Spotify" {
+		t.Fatalf("returning to Spotify kept a stale fallback: %s", got)
 	}
 	cache := a.externalCache()
 	cache.mu.RLock()
 	cd := cache.spotifyCooldownUntil
 	cache.mu.RUnlock()
-	if !cd.After(time.Now()) {
-		t.Fatal("expected spotifyCooldownUntil to be set after Spotify throttle fallback")
+	if !cd.Equal(until) {
+		t.Fatalf("fallback changed Spotify retry deadline from %v to %v", until, cd)
+	}
+	// A second song from a mixed playlist used to bypass the cooldown by
+	// following its cached Spotify URI or looking it up again.
+	tr.ID = "netease:123"
+	cache.spotifyFallback[tr.ID] = "spotify:track:cached"
+	m, err = a.resolveExternalFallback(context.Background(), "网易云", tr, spotify.ErrNetEaseUnavailable,
+		func(string, int) ([]spotify.Track, error) {
+			t.Fatal("searched Spotify during cooldown")
+			return nil, nil
+		},
+		func(string) (*spotify.Media, error) {
+			t.Fatal("resolved cached Spotify URI during cooldown")
+			return nil, nil
+		})
+	if err != nil || m == nil || m.File != "http://ok.example/qq.m4a" {
+		t.Fatalf("mixed playlist fallback: %v, %v", m, err)
 	}
 }
 

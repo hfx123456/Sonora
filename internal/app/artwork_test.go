@@ -67,6 +67,18 @@ func TestCoverShrunkToSizeAsked(t *testing.T) {
 	}
 }
 
+// Scaling an opaque cover in overlapping bands must fill every row, including a short final band and nonzero source origin.
+func TestLargeCoverBandsCoverAllRows(t *testing.T) {
+	for _, size := range []image.Point{{640, 640}, {640, 480}, {500, 1500}, {721, 577}} {
+		bounds := image.Rectangle{Max: size}.Add(image.Pt(7, 13))
+		img := image.NewGray(bounds)
+		out := downscale(img, 600)
+		if out == nil || !out.Opaque() {
+			t.Fatalf("uncovered pixels when shrinking %v", bounds)
+		}
+	}
+}
+
 // Covers not asked for in a while go, so that a long session does not
 // keep every cover it showed; the ones still showing stay.
 func TestArtCacheDropsUnusedCovers(t *testing.T) {

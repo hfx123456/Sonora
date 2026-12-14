@@ -228,7 +228,6 @@ type app struct {
 	lyricGlide  lyricGlide
 	lyricAt     int
 	lyricTrack  string
-	lyricRows   lyricRows
 	queueList   ui.ListState
 	queueAt     int // the row of the queue pane last scrolled to, -1 while it is hidden
 
@@ -530,9 +529,9 @@ func Run() error {
 		}
 		player.SimplifyLyrics = !readsTraditional(mygo.App.PreferredLanguages())
 		a.pl = player.New(a.post)
+		a.pl.TryNative = os.Getenv("SONORA_WEB_AUDIO") != "1"
 		a.pl.SmartFeed = a.smartShuffleFeed()
-		a.pl.ResolveNetEase = a.resolveNetEasePlayback
-		a.pl.ResolveQQMusic = a.resolveQQPlayback
+		a.configurePlaybackSources()
 		a.applySavedPlaybackModes()
 		a.pl.Leads = a.mvLead
 		a.pl.Cache = newPartCache(a.settings.CacheMB)
@@ -638,6 +637,11 @@ func Run() error {
 		if shotHook != nil {
 			shotHook(a)
 		}
+		a.win.OnMinimize(func() {
+			if !a.quitting {
+				a.trimIdleMemory()
+			}
+		})
 		// Closing the window hides it: music plays on, and the Dock icon
 		// (macOS) or the one in the notification area brings it back.
 		// Without either, nothing would bring it back, so closing it quits.
@@ -718,7 +722,6 @@ func (a *app) trimIdleMemory() {
 	a.fusion.background.release()
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		runtime.GC()
 		debug.FreeOSMemory()
 	}()
 }

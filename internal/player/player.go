@@ -66,7 +66,11 @@ const (
 // loading happens on goroutines, whose results post brings back there.
 type Player struct {
 	post func(func())
-	// Web plays what loads; without it, as in tests, nothing does.
+	// TryNative enables system decoding for ordinary files.
+	TryNative    bool
+	nativeCancel context.CancelFunc
+	prefetched   *Web // HTTP prefetch only, no browser or listener
+	// Web handles protected streams and unsupported files.
 	Web    *Web
 	Cache  *Cache
 	NewWeb func() (*Web, error)
@@ -106,9 +110,11 @@ type Player struct {
 	// (local/cloud, NetEase, or QQ Music) when Spotify playback is rate-limited
 	// with HTTP 429 at media resolution or Widevine license/certificate time.
 	ResolveSpotifyFallback func(ctx context.Context, t spotify.Track) (*spotify.Media, error)
-	smartGen     int
-	smartFeeding bool
-	smartAdded   map[string]bool
+	// OnSpotifyThrottle shares the retry deadline with other routes into Spotify.
+	OnSpotifyThrottle func(until time.Time)
+	smartGen          int
+	smartFeeding      bool
+	smartAdded        map[string]bool
 
 	// A radio goes on with the tracks its feed gives, as the queue nears
 	// its end, for as long as nothing else is played.
@@ -142,12 +148,12 @@ type Player struct {
 	// Spotify turned the track away for asking too often: it loads again
 	// once the wait is over, if it is to play then.
 	waiting              bool
-	throttles            int       // the times in a row, to wait longer each
-	fallbackTriedGen     int       // gen for which ResolveSpotifyFallback was already attempted
-	spotifyThrottleUntil time.Time // cooldown after Spotify 429; try fallback first while active
-	offline        int // the times in a row the network was down, likewise
-	flaky          int // the times this track failed on the network, Spotify answering
-	networkRetries int // reloads at position after a temporary certificate error
+	throttles            int // the times in a row, to wait longer each
+	fallbackCancel       context.CancelFunc
+	spotifyThrottleUntil time.Time // no new Spotify playback requests before this deadline
+	offline              int       // the times in a row the network was down, likewise
+	flaky                int       // the times this track failed on the network, Spotify answering
+	networkRetries       int       // reloads at position after a temporary certificate error
 
 	lyrics         []lyrics.Line
 	lyricsLoaded   bool
@@ -524,90 +530,96 @@ func pageNetFault(msg string, licence int) bool {
 		strings.HasPrefix(msg, "keySystemError ") && (licence == 0 || licence >= 500)
 }
 
-// throttled tries an alternative audio source if configured when Spotify
-// rate-limits playback, otherwise waits as Spotify asked, wait, or longer each
-// time if it did not say, then loads the track again from where it was.
+// Only a new 429 advances the backoff. Switching songs or failing to find
+// another source must never shorten or extend the server's deadline.
 func (p *Player) throttled(wait time.Duration) {
-	cooldown := max(2*time.Minute, wait)
-	if until := time.Now().Add(cooldown); until.After(p.spotifyThrottleUntil) {
-		p.spotifyThrottleUntil = until
-	}
-	if t := p.Current(); t != nil && p.ResolveSpotifyFallback != nil && p.playing && !t.Episode && p.fallbackTriedGen != p.gen {
-		p.fallbackTriedGen = p.gen
-		gen := p.gen
-		from := p.Position()
-		track := *t
-		resolveFallback := p.ResolveSpotifyFallback
-		p.stop()
-		p.pending, p.loading, p.waiting = from, true, false
-		p.err = "Spotify 限流，正在切换备用音源…"
-		p.sync()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			m, err := resolveFallback(ctx, track)
-			p.post(func() {
-				if gen != p.gen {
-					return
-				}
-				p.loading = false
-				if err == nil && m != nil {
-					if m.LocalPath == "" && p.Web == nil && p.NewWeb != nil {
-						var webErr error
-						p.Web, webErr = p.NewWeb()
-						if webErr != nil {
-							log.Printf("player: throttle fallback web init: %v", webErr)
-							p.throttledWait(wait)
-							return
-						}
-					}
-					if m.LocalPath == "" && p.Web == nil {
-						p.throttledWait(wait)
-						return
-					}
-					p.throttles = 0
-					p.offline = 0
-					p.err = ""
-					p.media = m
-					p.mediaBitrate, p.mediaFormat, p.mediaFileID = m.Bitrate, m.Format, m.FileID
-					p.open(gen, m, nil)
-					p.mediaAhead()
-					return
-				}
-				p.throttledWait(wait)
-			})
-		}()
-		return
-	}
-	p.throttledWait(wait)
+	p.recordSpotifyThrottle(wait)
+	p.playDuringThrottle()
 }
 
-func (p *Player) throttledWait(wait time.Duration) {
+// A prefetch can also be throttled. It must not interrupt the current song.
+func (p *Player) recordSpotifyThrottle(wait time.Duration) {
 	if wait <= 0 {
-		wait = 30 * time.Second << min(p.throttles, 4)
+		wait = 2 * time.Minute << min(p.throttles, 2)
 	}
-	wait = min(wait, 30*time.Minute)
 	p.throttles++
-	log.Printf("player: throttled, again in %v", wait)
-	p.again(wait, "Spotify 暂时限流，稍后重试")
+	if until := time.Now().Add(wait); until.After(p.spotifyThrottleUntil) {
+		p.spotifyThrottleUntil = until
+		if p.OnSpotifyThrottle != nil {
+			p.OnSpotifyThrottle(until)
+		}
+	}
+	p.upNext.id, p.upNext.m = "", nil
+}
+
+// playDuringThrottle also handles a new song selected during the cooldown.
+// A miss waits out the remaining time, even if a manifest was prefetched.
+func (p *Player) playDuringThrottle() {
+	t, resolveFallback := p.Current(), p.ResolveSpotifyFallback
+	if t == nil || t.Episode || !p.playing || resolveFallback == nil {
+		p.waitForSpotify()
+		return
+	}
+	gen, from, track := p.gen, p.Position(), *t
+	p.stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	p.fallbackCancel = cancel
+	p.pending, p.loading, p.waiting = from, true, false
+	p.err = "Spotify 限流，正在切换备用音源…"
+	p.sync()
+	go func() {
+		defer cancel()
+		m, err := resolveFallback(ctx, track)
+		p.post(func() {
+			if gen != p.gen || p.fallbackCancel == nil {
+				return
+			}
+			p.fallbackCancel = nil
+			p.loading = false
+			if err != nil || m == nil {
+				p.waitForSpotify()
+				return
+			}
+			p.offline, p.err = 0, ""
+			p.media = m
+			p.mediaBitrate, p.mediaFormat, p.mediaFileID = m.Bitrate, m.Format, m.FileID
+			p.open(gen, m, nil)
+		})
+	}()
+}
+
+func (p *Player) waitForSpotify() {
+	retry := p.spotifyThrottleUntil.Format("15:04:05")
+	log.Printf("player: throttled, retry at %s", retry)
+	p.againAt(p.spotifyThrottleUntil, "Spotify 限流，"+retry+" 重试")
 }
 
 // again loads the track again from where it is once wait is over, if it is
 // to play then; msg says why it waits.
 func (p *Player) again(wait time.Duration, msg string) {
+	p.againAt(time.Now().Add(wait), msg)
+}
+
+func (p *Player) againAt(deadline time.Time, msg string) {
 	from := p.Position()
 	p.stop()
-	p.pending, p.waiting = from, true
+	p.pending, p.waiting, p.loading = from, true, false
 	p.err = msg
 	gen := p.gen
-	afterFunc(wait, func() {
+	afterFunc(max(0, time.Until(deadline)), func() {
 		p.post(func() {
 			if gen != p.gen || !p.waiting {
 				return
 			}
 			p.waiting = false
+			if deadline.Equal(p.spotifyThrottleUntil) {
+				p.spotifyThrottleUntil = time.Time{}
+			}
 			if p.playing {
 				p.loadSkipping(p.at, p.skipped, true, p.pending)
+			} else {
+				p.err = ""
+				p.sync()
 			}
 		})
 	})
@@ -1243,6 +1255,14 @@ func (p *Player) MediaInfo() (bitrate, format int, fileID string) {
 	return p.mediaBitrate, p.mediaFormat, p.mediaFileID
 }
 
+// FallbackSource belongs to the active media, not to a previous play of the song.
+func (p *Player) FallbackSource() string {
+	if p.media == nil {
+		return ""
+	}
+	return p.media.FallbackSource
+}
+
 func (p *Player) Next() {
 	if p.control("skip_next", nil) {
 		return
@@ -1530,8 +1550,17 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 	return lv, true
 }
 
+func (p *Player) hasPlaybackResources() bool {
+	return p.Web != nil || p.Video != nil || p.nativeCancel != nil
+}
+
+// The intent to resume after a rate limit doesn't require an idle browser.
+func (p *Player) canReleaseIdle() bool {
+	return p.hasPlaybackResources() && !p.loading && (!p.playing || p.waiting && p.out == nil)
+}
+
 func (p *Player) updateIdle() {
-	if p.Web == nil || p.playing || p.loading {
+	if !p.canReleaseIdle() {
 		if p.idle != nil {
 			p.idle.Stop()
 			p.idle = nil
@@ -1544,13 +1573,19 @@ func (p *Player) updateIdle() {
 	}
 	p.idleGen++
 	gen := p.idleGen
-	p.idle = time.AfterFunc(5*time.Minute, func() {
+	// Keep short pauses instant. A paused Windows web player otherwise
+	// keeps the browser, renderer and CDM alive for several minutes.
+	delay := 5 * time.Minute
+	if runtime.GOOS == "windows" && (p.Web != nil || p.Video != nil) {
+		delay = time.Minute
+	}
+	p.idle = time.AfterFunc(delay, func() {
 		p.post(func() { p.releaseIdle(gen) })
 	})
 }
 
 func (p *Player) releaseIdle(gen int) {
-	if gen != p.idleGen || p.playing || p.loading || p.Web == nil {
+	if gen != p.idleGen || !p.canReleaseIdle() {
 		return
 	}
 	p.pending = p.Position()
@@ -1560,6 +1595,7 @@ func (p *Player) releaseIdle(gen int) {
 }
 
 func (p *Player) CloseWeb() {
+	p.prefetched = nil
 	p.idleNative = false
 	if p.idle != nil {
 		p.idle.Stop()
@@ -1567,10 +1603,21 @@ func (p *Player) CloseWeb() {
 	}
 	p.idleGen++
 	p.stop()
+	p.closePages()
+}
+
+// closePages releases the browser without stopping the new native or
+// remote output, or changing the queue and resume position.
+func (p *Player) closePages() {
+	p.pageNamed = nil
 	if p.Web != nil {
 		p.Web.Close()
 		p.Web = nil
 	}
+	p.closeVideoPage()
+}
+
+func (p *Player) closeVideoPage() {
 	if p.Video != nil {
 		p.Video.Close()
 		p.Video = nil
@@ -1580,6 +1627,7 @@ func (p *Player) CloseWeb() {
 // Clear stops playback and drops the current queue, track, radio, and lyrics
 // (used when signing out of a Spotify account).
 func (p *Player) Clear() {
+	p.prefetched = nil
 	p.gen++
 	p.stop()
 	p.upNext.id, p.upNext.m, p.upNext.at = "", nil, time.Time{}
@@ -1608,6 +1656,16 @@ func (p *Player) Clear() {
 }
 
 func (p *Player) stop() {
+	if p.fallbackCancel != nil {
+		p.fallbackCancel()
+		p.fallbackCancel = nil
+		p.loading = false
+	}
+	if p.nativeCancel != nil {
+		p.loading = false
+		p.nativeCancel()
+		p.nativeCancel = nil
+	}
 	if p.upNext.timer != nil {
 		p.upNext.timer.Stop()
 		p.upNext.timer = nil
@@ -1658,6 +1716,10 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 	gen, t := p.cue(at, play, from)
 	p.loading, p.skipped = true, skipped
 	p.updateIdle()
+	if !t.Local() && time.Now().Before(p.spotifyThrottleUntil) {
+		p.playDuringThrottle()
+		return
+	}
 	resolveMedia := resolve
 	if t.NetEase() {
 		resolveNetEase := p.ResolveNetEase
@@ -1720,21 +1782,6 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			}
 			return &spotify.Media{LocalPath: t.LocalPath, Duration: t.Length()}, nil
 		}
-	} else if !t.Episode && p.ResolveSpotifyFallback != nil && time.Now().Before(p.spotifyThrottleUntil) {
-		// While Spotify is in a 429 cooldown window, prefer an alternative
-		// audio source first so we don't keep extending Spotify's rate limit.
-		p.fallbackTriedGen = gen
-		resolveFallback := p.ResolveSpotifyFallback
-		baseResolve := resolve
-		resolveMedia = func(uri string) (*spotify.Media, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			m, err := resolveFallback(ctx, t)
-			cancel()
-			if err == nil && m != nil {
-				return m, nil
-			}
-			return baseResolve(uri)
-		}
 	}
 	if m := p.takeAhead(t.ID); m != nil {
 		resolveMedia = func(string) (*spotify.Media, error) { return m, nil }
@@ -1751,24 +1798,15 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 				return
 			}
 			p.loading = false
-			var webErr error
-			if err == nil && p.Web == nil && p.NewWeb != nil {
-				p.Web, webErr = p.NewWeb()
-			}
-			if err == nil && webErr == nil && p.Web == nil {
-				webErr = errNoWeb
-			}
-			if webErr != nil {
-				log.Printf("player: %s: %v", t.URI(), webErr)
-				p.err, p.playing = "播放器初始化失败，请重试", false
-				p.sync()
-				return
-			}
 			if err != nil {
 				log.Printf("player: %s: %v", t.URI(), err)
 				var thr *spotify.Throttled
 				if errors.As(err, &thr) {
-					p.throttled(thr.Wait)
+					if thr.Provider != "" {
+						p.again(max(thr.Wait, 30*time.Second), thr.Provider+" 暂时限流，稍后重试")
+					} else {
+						p.throttled(thr.Wait)
+					}
 					return
 				}
 				if t.Local() && !t.Cloud() && !t.NetEase() && !t.QQMusic() {
@@ -1853,7 +1891,6 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 			if p.video && !video && m.Video != "" && p.out != nil {
 				p.reopen()
 			}
-			p.mediaAhead()
 		})
 	}()
 }
@@ -1862,6 +1899,37 @@ func (p *Player) loadSkipping(at, skipped int, play bool, from time.Duration) {
 // video v, if there is one to play and somewhere to play it, or else its
 // audio m.
 func (p *Player) open(gen int, m *spotify.Media, v *spotify.Video) {
+	if p.TryNative && openNative != nil && v == nil && m != nil &&
+		m.Manifest == "" && m.Video == "" && (m.LocalPath != "" || m.File != "") {
+		ctx, cancel := context.WithCancel(context.Background())
+		p.nativeCancel = cancel
+		p.loading = true
+		go func() {
+			out := openNative(ctx, m)
+			p.post(func() {
+				if ctx.Err() != nil || p.gen != gen || p.media != m {
+					cancel()
+					if out != nil {
+						out.Close()
+					}
+					return
+				}
+				p.loading = false
+				if out == nil {
+					cancel()
+					p.nativeCancel = nil
+				}
+				p.startOutput(gen, m, nil, out)
+			})
+		}()
+		return
+	}
+	p.startOutput(gen, m, v, nil)
+}
+
+var openNative func(context.Context, *spotify.Media) Output
+
+func (p *Player) startOutput(gen int, m *spotify.Media, v *spotify.Video, native Output) {
 	p.idleNative = false
 	if v != nil && p.Video == nil && p.NewVideo != nil {
 		var err error
@@ -1870,10 +1938,16 @@ func (p *Player) open(gen int, m *spotify.Media, v *spotify.Video) {
 		}
 	}
 	p.lead = 0
-	if v != nil && p.Video != nil {
+	if native != nil {
+		p.out = native
+		p.closePages()
+	} else if v != nil && p.Video != nil {
 		p.out, p.showsVideo = p.Video.OpenVideo(v), true
 		p.lead = leadGuess(p.track, v)
 	} else {
+		if !p.video {
+			p.closeVideoPage()
+		}
 		if p.Web == nil && p.NewWeb != nil {
 			var err error
 			if p.Web, err = p.NewWeb(); err != nil {
@@ -1881,9 +1955,17 @@ func (p *Player) open(gen int, m *spotify.Media, v *spotify.Video) {
 			}
 		}
 		if p.Web == nil {
-			p.err, p.playing = "这首歌暂时无法播放", false
+			p.err, p.playing = "播放器初始化失败，请重试", false
 			p.sync()
 			return
+		}
+		if w := p.prefetched; w != nil {
+			w.mu.Lock()
+			p.Web.mu.Lock()
+			p.Web.heads = slices.Clone(w.heads)
+			p.Web.mu.Unlock()
+			w.mu.Unlock()
+			p.prefetched = nil
 		}
 		p.out = p.Web.Open(m)
 	}
@@ -1898,6 +1980,12 @@ func (p *Player) open(gen int, m *spotify.Media, v *spotify.Video) {
 	p.offEnd = out.OnEnd(func() {
 		p.post(func() {
 			if gen == p.gen && p.out == out {
+				if d, ok := out.(interface{ decodeFailed() bool }); ok && d.decodeFailed() {
+					p.pending = p.Position()
+					p.stop()
+					p.startOutput(gen, m, nil, nil)
+					return
+				}
 				p.ended()
 			}
 		})
@@ -1924,6 +2012,7 @@ func (p *Player) open(gen int, m *spotify.Media, v *spotify.Video) {
 		p.out.Play()
 		p.fade.fade(1, fadeIn, nil)
 	}
+	p.mediaAhead()
 	p.sync()
 }
 
@@ -2041,8 +2130,8 @@ func (p *Player) cue(at int, play bool, from time.Duration) (int, spotify.Track)
 	p.refill()
 	p.refillSmart()
 
-	go func() {
-		cover, err := spotify.Fetch(spotify.Sized(t.Album.PicURL, 600))
+	go func(url string) {
+		cover, err := spotify.Fetch(spotify.Sized(url, 600))
 		if err == nil {
 			p.post(func() {
 				if gen == p.gen {
@@ -2053,7 +2142,7 @@ func (p *Player) cue(at int, play bool, from time.Duration) (int, spotify.Track)
 				}
 			})
 		}
-	}()
+	}(t.Album.PicURL)
 
 	if p.ahead.id == t.ID && p.ahead.loaded {
 		p.lyrics, p.lyricsLoaded = p.ahead.lines, true
@@ -2063,7 +2152,8 @@ func (p *Player) cue(at int, play bool, from time.Duration) (int, spotify.Track)
 	if p.ahead.id == t.ID {
 		return gen, t
 	}
-	go func() {
+	// Connect can update the current track's duration during the lookup.
+	go func(t spotify.Track) {
 		lines := lyricsOf(t)
 		p.post(func() {
 			if gen == p.gen {
@@ -2076,7 +2166,7 @@ func (p *Player) cue(at int, play bool, from time.Duration) (int, spotify.Track)
 				p.lyricsAhead()
 			}
 		})
-	}()
+	}(t)
 	return gen, t
 }
 
@@ -2117,10 +2207,10 @@ const aheadFresh = 10 * time.Minute
 
 // mediaAhead resolves the track after this one as this one starts, and has
 // the web player fetch the start of its file: the next track then starts
-// without waiting on the service or the CDN, only on its licence. Only a
-// web player that serves its page fetches ahead.
+// without waiting on the service or the CDN, only on its licence. Native
+// playback keeps the head cache without opening a web view.
 func (p *Player) mediaAhead() {
-	if p.Web == nil || p.Web.server == nil || len(p.order) < 2 {
+	if len(p.order) < 2 || (p.nativeCancel == nil && (p.Web == nil || p.Web.server == nil)) {
 		return
 	}
 	// The one Next goes to: after the last, the first, but for a radio,
@@ -2153,6 +2243,10 @@ func (p *Player) mediaAhead() {
 			p.post(func() {
 				if p.gen == gen && p.upNext.id == next.ID {
 					p.upNext.id, p.upNext.timer = "", nil
+					var thr *spotify.Throttled
+					if errors.As(err, &thr) && thr.Provider == "" {
+						p.recordSpotifyThrottle(thr.Wait)
+					}
 				}
 			})
 			return
@@ -2160,6 +2254,10 @@ func (p *Player) mediaAhead() {
 		p.post(func() {
 			if p.gen == gen && p.upNext.id == next.ID && p.Web == web {
 				p.upNext.m, p.upNext.at, p.upNext.timer = m, time.Now(), nil
+				if web == nil {
+					web = &Web{}
+					p.prefetched = web
+				}
 				go web.Prefetch(m)
 			}
 		})
@@ -2176,8 +2274,6 @@ func (p *Player) takeAhead(id string) *spotify.Media {
 	p.upNext.id, p.upNext.m = "", nil
 	return m
 }
-
-var errNoWeb = errors.New("no web player to play in")
 
 // resolve finds where a track's audio is, and resolveVideo its music
 // video; tests swap them.

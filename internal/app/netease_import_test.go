@@ -189,13 +189,17 @@ func TestNetEaseSidebarSectionSettingsAndHybridJoin(t *testing.T) {
 	}
 }
 
+// A missed QQ match during cooldown must not trigger another Spotify search.
 func TestNetEaseFallbackStopsImmediatelyOnSpotifyThrottle(t *testing.T) {
 	prevSongMedia := fetchNetEaseSongMedia
 	prevSearch := searchSpotifyForNetEase
+	prevQQ := searchQQForSpotify
 	defer func() {
 		fetchNetEaseSongMedia = prevSongMedia
 		searchSpotifyForNetEase = prevSearch
+		searchQQForSpotify = prevQQ
 	}()
+	searchQQForSpotify = func(context.Context, string, spotify.Track) []string { return nil }
 
 	fetchNetEaseSongMedia = func(ctx context.Context, cookie string, songID int64) (*spotify.Media, error) {
 		return nil, spotify.ErrNetEaseUnavailable

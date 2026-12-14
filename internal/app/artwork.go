@@ -50,18 +50,20 @@ type artCache struct {
 // artKeep is how long a cover not asked for stays: the pages scrolled
 // through over a session show thousands, and covers are cached on disk.
 const (
-	artKeep       = 2 * time.Minute
-	artMaxEntries = 128
+	artKeep       = time.Minute
+	artMaxEntries = 96
 )
 
 func newArtCache(post func(func())) *artCache {
-	return &artCache{art: map[string]*artwork{}, busy: map[string]bool{}, sem: make(chan struct{}, 4), post: post, now: time.Now, swept: time.Now()}
+	return &artCache{art: map[string]*artwork{}, busy: map[string]bool{}, sem: make(chan struct{}, 3), post: post, now: time.Now, swept: time.Now()}
 }
 
 // sweep drops covers not asked for in artKeep and enforces artMaxEntries,
 // keeping covers recently shown so visible cards do not thrash.
 func (c *artCache) sweep(now time.Time) {
-	if now.Sub(c.swept) < 30*time.Second && len(c.art) <= artMaxEntries {
+	// An overfull page can have more recently visible covers than the
+	// target. Avoid scanning and sorting the whole cache on every lookup.
+	if elapsed := now.Sub(c.swept); elapsed >= 0 && elapsed < 15*time.Second && len(c.art) <= artMaxEntries {
 		return
 	}
 	c.swept = now
@@ -122,7 +124,9 @@ func (c *artCache) get(url string, backdrop bool) *artwork {
 		key += "#backdrop"
 	}
 	now := c.now()
-	c.sweep(now)
+	if now.Sub(c.swept) >= time.Second {
+		c.sweep(now)
+	}
 	if a, ok := c.art[key]; ok {
 		if !a.failed || now.Before(a.retryAt) {
 			a.used = now
@@ -192,10 +196,8 @@ func loadArt(dir, url string) (*ui.Bitmap, image.Image, error) {
 	return decodeArt(b, want)
 }
 
-// decodeArt decodes a cover twice: as a bitmap, which keeps the data to
-// decode its pixels again after it drops them, and as an image.
-// decodeArt decodes a cover, shrunk to want pixels across if larger: its
-// pixels take a quarter of the 640 the CDN serves for 400 a card shows.
+// decodeArt keeps compressed bytes for the bitmap to redraw after it
+// releases its pixels, and an image for measuring the cover's colors.
 func decodeArt(b []byte, want int) (*ui.Bitmap, image.Image, error) {
 	b = stillCover(b)
 	img, _, err := image.Decode(bytes.NewReader(b))
@@ -222,21 +224,58 @@ func decodeArt(b []byte, want int) (*ui.Bitmap, image.Image, error) {
 func downscale(img image.Image, want int) *image.RGBA {
 	r := img.Bounds()
 	long := max(r.Dx(), r.Dy())
-	if want <= 0 || long <= want {
+	if want <= 0 || long <= want || r.Empty() {
 		return nil
 	}
 	if o, ok := img.(interface{ Opaque() bool }); !ok || !o.Opaque() {
 		return nil
 	}
 	out := image.NewRGBA(image.Rect(0, 0, max(1, r.Dx()*want/long), max(1, r.Dy()*want/long)))
-	scaler := draw.Interpolator(draw.CatmullRom)
 	if want <= 400 {
-		// ApproxBiLinear scales in-place without allocating kernelScaler's
-		// multi-megabyte [][4]float64 intermediate buffer per cover.
-		scaler = draw.ApproxBiLinear
+		draw.ApproxBiLinear.Scale(out, out.Bounds(), img, r, draw.Src, nil)
+	} else {
+		scaleLargeCover(out, img)
 	}
-	scaler.Scale(out, out.Bounds(), img, r, draw.Src, nil)
 	return out
+}
+
+// CatmullRom needs 32 bytes per destination column per source row. Reuse
+// one short band for large covers instead of a full-height scratch image.
+func scaleLargeCover(out *image.RGBA, img image.Image) {
+	src, dst := img.Bounds(), out.Bounds()
+	// Only cut at rows where both grids align, so each band uses the
+	// original scale and pixel centers. Fall back for awkward ratios.
+	units, remainder := src.Dy(), dst.Dy()
+	for remainder != 0 {
+		units, remainder = remainder, units%remainder
+	}
+	inRows, outRows := src.Dy()/units, dst.Dy()/units
+	// Each interior edge needs two output rows of filter support.
+	overlap := (4 + outRows - 1) / outRows
+	band := max(5*overlap, 96/inRows)
+	if band >= units || dst.Dx()*src.Dy() <= 128*1024 {
+		draw.CatmullRom.Scale(out, dst, img, src, draw.Src, nil)
+		return
+	}
+	scaler := draw.CatmullRom.NewScaler(dst.Dx(), band*outRows, src.Dx(), band*inRows)
+	next := dst.Min.Y
+	for start := 0; ; start = min(start+band-overlap, units-band) {
+		sr, dr := src, dst
+		sr.Min.Y += start * inRows
+		sr.Max.Y = sr.Min.Y + band*inRows
+		dr.Min.Y += start * outRows
+		dr.Max.Y = dr.Min.Y + band*outRows
+		clip := dr
+		clip.Min.Y = next
+		if dr.Max.Y < dst.Max.Y {
+			clip.Max.Y -= 2
+		}
+		scaler.Scale(out.SubImage(clip).(*image.RGBA), dr, img, sr, draw.Src, nil)
+		next = clip.Max.Y
+		if next == dst.Max.Y {
+			return
+		}
+	}
 }
 
 func fetchImage(url string) (image.Image, error) {

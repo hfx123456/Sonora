@@ -70,8 +70,9 @@ func (a *app) fusionMotionScene(dir string) {
 	result["title"], result["realWordTimedLines"] = tracks[0].Name, wordLines
 	lines = prepareFusionLines(lines)
 	translatedLines := 0
+	var translation fusionTranslationCache
 	for _, line := range lines {
-		if len(fusionTranslationLine(line, line.Translation).Words) > 0 {
+		if len(translation.line(line, line.Translation).Words) > 0 {
 			translatedLines++
 		}
 	}

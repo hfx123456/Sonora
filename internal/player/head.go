@@ -26,6 +26,10 @@ const headSegments = 6
 // queue went past.
 const maxHeads = 3
 
+// A minute at 320 kbit/s takes about 2.4 MB. Leave room for the
+// container, but let larger ranges stream on demand.
+const maxHeadBytes = 4 << 20
+
 // head is the start of a track's file, fetched before it plays: the page's
 // first requests for the file are answered from it, without the CDN.
 type head struct {
@@ -90,7 +94,7 @@ loop:
 // being answered from the single run of bytes.
 func (w *Web) Prefetch(m *spotify.Media) {
 	source, n := headOf(m.Manifest)
-	if n <= 0 || w.head(source) != nil {
+	if n <= 0 || n > maxHeadBytes || w.head(source) != nil {
 		return
 	}
 	parts := splitHead(n)
@@ -131,12 +135,12 @@ func (w *Web) Prefetch(m *spotify.Media) {
 				ok.Store(false)
 				return
 			}
-			body, err := io.ReadAll(io.LimitReader(res.Body, p.to-p.from+1))
-			if err != nil || int64(len(body)) != p.to-p.from+1 {
+			// The ranges are disjoint. Read into the final storage, with
+			// no per-request growing buffer or extra copy.
+			if _, err := io.ReadFull(res.Body, data[p.from:p.to+1:p.to+1]); err != nil {
 				ok.Store(false)
 				return
 			}
-			copy(data[p.from:], body)
 			meta.Lock()
 			if meta.total == "" {
 				if _, rest, found := strings.Cut(res.Header.Get("Content-Range"), "/"); found && rest != "" && !strings.ContainsAny(rest, "*") {
@@ -170,11 +174,17 @@ func (w *Web) Prefetch(m *spotify.Media) {
 		}
 	}
 	w.mu.Lock()
-	w.heads = append(w.heads, &head{source: source, data: data, total: total, ctype: meta.ctype})
-	if len(w.heads) > maxHeads {
-		w.heads = w.heads[len(w.heads)-maxHeads:]
+	defer w.mu.Unlock()
+	if w.ctx != nil && w.ctx.Err() != nil {
+		return
 	}
-	w.mu.Unlock()
+	if len(w.heads) == maxHeads {
+		// Reslicing from the front kept the evicted audio reachable in
+		// the unused prefix of the backing array.
+		copy(w.heads, w.heads[1:])
+		w.heads = w.heads[:maxHeads-1]
+	}
+	w.heads = append(w.heads, &head{source: source, data: data, total: total, ctype: meta.ctype})
 }
 
 // headPart is a range of the start fetched ahead: both ends, as the CDN

@@ -126,10 +126,15 @@ func (p *Painter) clipIn(e *node) Rect {
 // frame before (keepInk).
 func (p *Painter) inkArea(e *node, from Rect) Rect {
 	st := e.st
+	ink := st.ink
 	if st.inkFrame == p.rt.frame {
-		return inkUnion(from, st.lastInk)
+		ink = st.lastInk
 	}
-	return inkUnion(from, st.ink)
+	// Only the overflow follows the element. Its old position in a
+	// scrolling view must not stretch the layer across the distance moved.
+	ink.X += e.x
+	ink.Y += e.y
+	return inkUnion(from, ink)
 }
 
 // keepInk returns what the scene of e's layer, drawn from x0, y0 of its
@@ -147,6 +152,8 @@ func (p *Painter) keepInk(e *node, cv *Canvas, x0, y0, s float32) Rect {
 		st.lastInk, st.inkFrame = st.ink, p.rt.frame
 	}
 	st.ink = r
+	st.ink.X -= e.x
+	st.ink.Y -= e.y
 	return r
 }
 

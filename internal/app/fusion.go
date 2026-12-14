@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -26,6 +27,8 @@ type fusionState struct {
 	generation      int
 	cancel          context.CancelFunc
 	lines           []lyrics.Line
+	textInfo        fusionTextInfo
+	translation     fusionTranslationCache
 	source, message string
 	importHash      string
 	loading         bool
@@ -47,6 +50,28 @@ type fusionState struct {
 	capsuleW        float32
 	capsuleH        float32
 	measure         fusionLineMeasure
+}
+
+// The original text is immutable once loaded. Replacing a song or
+// importing new lyrics switches slices, even on a same-track refresh.
+type fusionTextInfo struct {
+	first        *lyrics.Line
+	count        int
+	chinese      bool
+	instrumental bool
+}
+
+func (s *fusionState) describeText() fusionTextInfo {
+	if len(s.lines) == 0 {
+		return fusionTextInfo{}
+	}
+	if s.textInfo.first != &s.lines[0] || s.textInfo.count != len(s.lines) {
+		s.textInfo = fusionTextInfo{
+			first: &s.lines[0], count: len(s.lines),
+			chinese: fusionChinese(s.lines), instrumental: fusionInstrumentalNotice(s.lines),
+		}
+	}
+	return s.textInfo
 }
 
 var (
@@ -76,6 +101,10 @@ func fusionCacheUsable(cached lyrics.Cached) bool {
 const fusionWaitingNotes = "♪ ♫ ♪"
 
 func isInstrumentalText(s string) bool {
+	// Every recognized notice includes one of these, even after removing punctuation.
+	if !strings.Contains(s, "纯") && !strings.Contains(s, "舞") {
+		return false
+	}
 	text := strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || unicode.IsPunct(r) {
 			return -1
@@ -141,6 +170,7 @@ func (a *app) ensureFusion(refresh bool) {
 	}
 	state.generation++
 	state.key, state.lines, state.source, state.message, state.importHash = key, nil, "", "", ""
+	state.textInfo, state.translation = fusionTextInfo{}, fusionTranslationCache{}
 	state.scroll, state.at = ui.ScrollState{}, -2
 	state.loading = track != nil
 	if track == nil {
@@ -276,7 +306,8 @@ func (a *app) fusionCurrent() fusionCaption {
 	if a.fusion.message != "" {
 		return fusionCaption{line: lyrics.Line{Text: a.pl.Current().Name}, detail: a.fusion.message}
 	}
-	if fusionInstrumentalNotice(a.fusion.lines) {
+	info := a.fusion.describeText()
+	if info.instrumental {
 		return fusionCaption{line: lyrics.Line{Text: fusionWaitingNotes}}
 	}
 	position := a.fusionPosition()
@@ -297,7 +328,7 @@ func (a *app) fusionCurrent() fusionCaption {
 		return fusionCaption{line: lyrics.Line{Text: "♪  " + track.Name}, detail: track.ArtistNames()}
 	}
 	caption := fusionCaption{line: line, position: position}
-	if !fusionChinese(a.fusion.lines) {
+	if !info.chinese {
 		caption.detail = visibleFusionTranslation(line, false, a.settings.FusionHideTranslation)
 		return caption
 	}
@@ -344,10 +375,27 @@ func visibleFusionTranslation(line lyrics.Line, chinese, hidden bool) string {
 	if hidden || chinese || lyrics.IsCredit(line.Text) || translation == "" {
 		return ""
 	}
-	if strings.EqualFold(strings.Join(strings.Fields(line.Text), ""), strings.Join(strings.Fields(translation), "")) {
+	if sameLyricText(line.Text, translation) {
 		return ""
 	}
 	return translation
+}
+
+// Compare without creating two space-stripped copies on every lyric frame.
+func sameLyricText(a, b string) bool {
+	for {
+		a = strings.TrimLeftFunc(a, unicode.IsSpace)
+		b = strings.TrimLeftFunc(b, unicode.IsSpace)
+		if a == "" || b == "" {
+			return a == b
+		}
+		ra, na := utf8.DecodeRuneInString(a)
+		rb, nb := utf8.DecodeRuneInString(b)
+		if ra != rb && !strings.EqualFold(a[:na], b[:nb]) {
+			return false
+		}
+		a, b = a[na:], b[nb:]
+	}
 }
 
 func (a *app) fusionScale() float32 {
@@ -448,7 +496,7 @@ func (a *app) syncFusionVisibility() {
 
 func (a *app) fusionTick(c *ui.Context, floating bool) {
 	if a.fusion.key == fusionTrackKey(a.pl.Current()) {
-		if lines, _ := a.pl.Lyrics(); len(lines) > 0 && (len(a.fusion.lines) == 0 || (!a.fusion.loading && !fusionChinese(a.fusion.lines) && !hasFusionTranslation(a.fusion.lines) && hasFusionTranslation(lines))) {
+		if lines, _ := a.pl.Lyrics(); len(lines) > 0 && (len(a.fusion.lines) == 0 || (!a.fusion.loading && !a.fusion.describeText().chinese && !hasFusionTranslation(a.fusion.lines) && hasFusionTranslation(lines))) {
 			a.fusion.lines = prepareFusionLines(append([]lyrics.Line(nil), lines...))
 			a.fusion.loading, a.fusion.message, a.fusion.source = false, "", "播放器歌词"
 		}

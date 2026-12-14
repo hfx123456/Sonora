@@ -158,6 +158,7 @@ func (w *Web) Close() {
 		}
 		w.mu.Lock()
 		clear(w.outs)
+		w.heads = nil
 		w.mu.Unlock()
 	})
 }

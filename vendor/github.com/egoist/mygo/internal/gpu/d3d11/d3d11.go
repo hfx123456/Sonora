@@ -862,12 +862,7 @@ func (r *Renderer) Release() {
 		free(&p.ps)
 	}
 	free(&r.shaderCB)
-	for i := range r.blurred {
-		t := &r.blurred[i]
-		free(&t.rtv)
-		free(&t.srv)
-		free(&t.tex)
-	}
+	r.trimBlurred(0)
 	r.blurred = nil
 	for _, t := range []*texture{&r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1], &r.stops} {
 		free(&t.rtv)
@@ -1118,6 +1113,7 @@ func (r *Renderer) drawFrame(s *scene.Scene) (bool, error) {
 		return false, err
 	}
 	r.atlases = [2]*scene.Atlas{s.MaskAtlas, s.ColorAtlas}
+	defer func() { r.trimBlurred(r.used) }()
 	if err := r.drawCanvases(s); err != nil {
 		return false, err
 	}
@@ -1173,6 +1169,19 @@ func (r *Renderer) drawCanvases(s *scene.Scene) (err error) {
 			err = r.drawCanvas(c)
 		}
 	})
+	if err == nil {
+		// EachCanvas also visited nested canvases and shader inputs. A
+		// transient layer missing now redraws on its next appearance.
+		// Waiting for the image sweep holds many screens of old layers.
+		for id, t := range r.canvases {
+			if t.lastFrame != r.frame {
+				if c := t.canvas.Value(); c == nil || c.Transient {
+					freeCanvas(t)
+					delete(r.canvases, id)
+				}
+			}
+		}
+	}
 	return err
 }
 
@@ -1186,7 +1195,7 @@ func (r *Renderer) drawCanvas(c *scene.Image) error {
 		t.b.Classes, t.b.NoClasses = r.b.Classes, r.b.NoClasses
 		r.canvases[c.ID()] = t
 	}
-	t.lastFrame = r.frame // drawn or shown: the sweep keeps a transient canvas's texture
+	t.lastFrame = r.frame // drawn or shown, even if the version is unchanged
 	if t.tex != 0 && t.w == c.W && t.h == c.H && t.ver == c.Version() {
 		return nil
 	}
@@ -1567,6 +1576,35 @@ func (r *Renderer) syncStops(b *gpu.Builder) error {
 	return nil
 }
 
+// nextBlurred reuses an exact fit even when a row scrolling out of view
+// changed the order. The first used targets are inputs to this frame.
+func (r *Renderer) nextBlurred(w, h int) *texture {
+	if r.used == len(r.blurred) {
+		r.blurred = append(r.blurred, texture{})
+	}
+	out := &r.blurred[r.used]
+	r.used++
+	if out.w != w || out.h != h {
+		for i := r.used; i < len(r.blurred); i++ {
+			if t := &r.blurred[i]; t.w == w && t.h == h {
+				*out, *t = *t, *out
+				break
+			}
+		}
+	}
+	return out
+}
+
+// trimBlurred releases the outputs no longer needed after a transition.
+func (r *Renderer) trimBlurred(keep int) {
+	for i := keep; i < len(r.blurred); i++ {
+		t := &r.blurred[i]
+		free(&t.rtv)
+		freeTexture(t)
+	}
+	r.blurred = r.blurred[:keep]
+}
+
 // blurImage computes the area of img that bk says blurred
 // (gpu.Builder.BlurredImage) into a texture of the frame's own, as
 // internal/raster computes it, and returns its view, or 0. drawScene sets
@@ -1584,11 +1622,7 @@ func (r *Renderer) blurImage(img *scene.Image, bk scene.Backdrop) uintptr {
 			}
 		}
 	}
-	if r.used == len(r.blurred) {
-		r.blurred = append(r.blurred, texture{})
-	}
-	out := &r.blurred[r.used]
-	r.used++
+	out := r.nextBlurred(w, h)
 	if out.tex == 0 || out.w != w || out.h != h {
 		if r.newTarget(out, w, h, true) != nil {
 			return 0
@@ -2016,6 +2050,10 @@ const sweepEvery = 120
 // window stops drawing, and asks DXGI to trim driver scratch memory. It runs
 // on the UI thread, like Render and Release.
 func (r *Renderer) TrimIdleImages() {
+	r.b.TrimIdleMasks()
+	for _, t := range r.canvases {
+		t.b.TrimIdleMasks()
+	}
 	removed := false
 	for id, t := range r.images {
 		if t.chroma == nil && t.source.Value() == nil {
@@ -2045,22 +2083,17 @@ func (r *Renderer) TrimIdleImages() {
 	}
 }
 
-// sweep frees the textures of images no frame drew for a while, and
-// those of canvases gone, or transient and not drawn this frame.
+// sweep frees the textures of images no frame drew for a while.
 func (r *Renderer) sweep() {
 	for id, t := range r.images {
-		if r.frame-t.lastFrame > 240 {
+		// Reclaim collected images on the first sweep after a page switch.
+		// Keep live images available for scrolling back.
+		if r.frame-t.lastFrame > 240 || t.lastFrame != r.frame && t.chroma == nil && t.source.Value() == nil {
 			freeTexture(t)
 			delete(r.images, id)
 		}
 	}
 	r.sweepShared(false)
-	for id, t := range r.canvases {
-		if c := t.canvas.Value(); c == nil || c.Transient && t.lastFrame != r.frame {
-			freeCanvas(t)
-			delete(r.canvases, id)
-		}
-	}
 }
 
 // meets reports whether sc meets one of areas.

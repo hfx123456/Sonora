@@ -26,6 +26,23 @@ type externalPlaybackCache struct {
 
 var externalCacheInitMu sync.Mutex
 
+func (a *app) configurePlaybackSources() {
+	a.pl.ResolveNetEase = a.resolveNetEasePlayback
+	a.pl.ResolveQQMusic = a.resolveQQPlayback
+	a.pl.ResolveSpotifyFallback = a.resolveSpotifyThrottledFallback
+	a.pl.OnSpotifyThrottle = a.externalCache().coolSpotifyUntil
+}
+
+// Imported tracks can also lead to Spotify. Respect the same deadline for
+// their searches and cached URIs as for the player's licence requests.
+func (c *externalPlaybackCache) coolSpotifyUntil(until time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until.After(c.spotifyCooldownUntil) {
+		c.spotifyCooldownUntil = until
+	}
+}
+
 func (a *app) externalCache() *externalPlaybackCache {
 	externalCacheInitMu.Lock()
 	defer externalCacheInitMu.Unlock()
@@ -55,6 +72,11 @@ func (a *app) setExternalResolvedSource(trackID, source string) {
 func (a *app) trackSourceDisplay(tr *spotify.Track) string {
 	if tr == nil {
 		return ""
+	}
+	if a.pl != nil && a.pl.Current() != nil && a.pl.Current().ID == tr.ID {
+		if source := a.pl.FallbackSource(); source != "" {
+			return source
+		}
 	}
 	c := a.externalCache()
 	c.mu.RLock()
@@ -124,7 +146,7 @@ func (a *app) resolveExternalFallback(
 	// into Spotify search bursts; let the player apply its throttle backoff.
 	var primaryThr *spotify.Throttled
 	if errors.As(primaryErr, &primaryThr) {
-		return nil, primaryErr
+		return nil, &spotify.Throttled{Wait: primaryThr.Wait, Provider: sourceName}
 	}
 
 	// 2. Fallback to Spotify playback (using cached URI when available).
@@ -145,15 +167,20 @@ func (a *app) resolveExternalFallback(
 		if wait < 30*time.Second {
 			wait = 30 * time.Second
 		}
-		cache.mu.Lock()
-		if until := time.Now().Add(wait); until.After(cache.spotifyCooldownUntil) {
-			cache.spotifyCooldownUntil = until
-		}
-		cache.mu.Unlock()
+		cache.coolSpotifyUntil(time.Now().Add(wait))
 		return true
 	}
 
-	if cachedURI != "" && !now.Before(cooldownUntil) {
+	if now.Before(cooldownUntil) {
+		// QQ already tries NetEase in resolveQQPlayback. For a NetEase
+		// track try QQ directly while the Spotify route is unavailable.
+		if tr.NetEase() {
+			return a.resolveSpotifyThrottledFallback(ctx, tr)
+		}
+		return nil, primaryErr
+	}
+
+	if cachedURI != "" {
 		m, err := resolveSpotify(cachedURI)
 		if err == nil && m != nil {
 			a.setExternalResolvedSource(tr.ID, sourceName+"（已切换 Spotify）")
@@ -165,8 +192,7 @@ func (a *app) resolveExternalFallback(
 		}
 	}
 
-	if !now.Before(cooldownUntil) && !now.Before(missedUntil) {
-		throttled := false
+	if !now.Before(missedUntil) {
 		searchFailed := false
 		for _, q := range spotify.ExternalSearchQueries(want) {
 			if ctx.Err() != nil {
@@ -175,7 +201,6 @@ func (a *app) resolveExternalFallback(
 			results, err := searchSpotify(q, 12)
 			if err != nil {
 				if recordThrottle(err) {
-					throttled = true
 					return nil, err
 				}
 				searchFailed = true
@@ -199,7 +224,7 @@ func (a *app) resolveExternalFallback(
 				searchFailed = true
 			}
 		}
-		if !throttled && !searchFailed && ctx.Err() == nil {
+		if !searchFailed && ctx.Err() == nil {
 			log.Printf("%s: %q (%s) Spotify fallback found no match", sourceName, tr.Name, tr.ID)
 			cache.mu.Lock()
 			if cache.spotifyMissedUntil == nil {
@@ -237,7 +262,7 @@ func resolveLocalOrCloudFallback(ctx context.Context, hit spotify.Track) (*spoti
 }
 
 var (
-	searchNetEaseForSpotify = spotify.SearchNetEaseSongIDs
+	searchNetEaseForSpotify = spotify.SearchNetEaseSongIDsContext
 	searchQQForSpotify      = spotify.SearchQQSongMIDs
 )
 
@@ -245,15 +270,6 @@ var (
 // cloud library, NetEase Cloud Music, or QQ Music) when Spotify playback is
 // rate-limited with HTTP 429.
 func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Track) (*spotify.Media, error) {
-	// Record a short Spotify cooldown so external tracks don't immediately cascade
-	// into the same 429 rate limit.
-	cache := a.externalCache()
-	cache.mu.Lock()
-	if until := time.Now().Add(60 * time.Second); until.After(cache.spotifyCooldownUntil) {
-		cache.spotifyCooldownUntil = until
-	}
-	cache.mu.Unlock()
-
 	want := trackToExternalQuery(tr)
 	baseLabel := "Spotify"
 	if tr.NetEase() {
@@ -267,7 +283,7 @@ func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Tr
 		if hit, ok := spotify.MatchExternalCandidate(want, localSnap, false); ok {
 			if m, err := resolveLocalOrCloudFallback(ctx, hit); err == nil && m != nil {
 				src, _ := hybridTrackSourceLabel(&hit)
-				a.setExternalResolvedSource(tr.ID, baseLabel+"（限流已切换 "+src+"）")
+				m.FallbackSource = baseLabel + "（限流已切换 " + src + "）"
 				log.Printf("Spotify 限流: %q (%s) 已切换本地/云盘音源 %s", tr.Name, tr.ID, hit.ID)
 				return m, nil
 			}
@@ -276,13 +292,17 @@ func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Tr
 
 	// 2. NetEase Cloud Music (skip if this track already originated from NetEase).
 	if !tr.NetEase() && ctx.Err() == nil {
-		if ids := searchNetEaseForSpotify(tr); len(ids) > 0 {
+		if ids := searchNetEaseForSpotify(ctx, tr); len(ids) > 0 {
 			neCookie := a.neteasePlaybackCookie()
 			for i, id := range ids {
 				if i >= 3 || ctx.Err() != nil {
 					break
 				}
 				m, err := fetchNetEaseSongMedia(ctx, neCookie, id)
+				var limited *spotify.Throttled
+				if errors.As(err, &limited) {
+					break
+				}
 				if err != nil || m == nil {
 					continue
 				}
@@ -292,7 +312,7 @@ func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Tr
 				if m.Duration <= 0 {
 					m.Duration = tr.Length()
 				}
-				a.setExternalResolvedSource(tr.ID, baseLabel+"（限流已切换 网易云）")
+				m.FallbackSource = baseLabel + "（限流已切换 网易云）"
 				log.Printf("Spotify 限流: %q (%s) 已切换网易云音源 netease:%d", tr.Name, tr.ID, id)
 				return m, nil
 			}
@@ -309,6 +329,10 @@ func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Tr
 					break
 				}
 				m, err := fetchQQSongMedia(ctx, qqCookie, uin, mid)
+				var limited *spotify.Throttled
+				if errors.As(err, &limited) {
+					break
+				}
 				if err != nil || m == nil {
 					continue
 				}
@@ -318,7 +342,7 @@ func (a *app) resolveSpotifyThrottledFallback(ctx context.Context, tr spotify.Tr
 				if m.Duration <= 0 {
 					m.Duration = tr.Length()
 				}
-				a.setExternalResolvedSource(tr.ID, baseLabel+"（限流已切换 QQ 音乐）")
+				m.FallbackSource = baseLabel + "（限流已切换 QQ 音乐）"
 				log.Printf("Spotify 限流: %q (%s) 已切换 QQ 音乐音源 qq:%s", tr.Name, tr.ID, mid)
 				return m, nil
 			}
