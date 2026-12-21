@@ -1,6 +1,7 @@
 package app
 
 import (
+	_ "embed"
 	"fmt"
 	"math"
 	"time"
@@ -128,65 +129,29 @@ func (c cover) stack(cx, cy, maxW float32, lines ...coverLine) {
 	}
 }
 
-// badge is the platform mark in the top-left corner: Spotify's three arcs,
-// NetEase Cloud Music's spiral clef, or QQ Music's bold tilted note.
-func (c cover) badge(bg, fg ui.Color) {
-	d := c.s * 0.088
-	x, y := c.x(0.056), c.y(0.056)
-	c.p.Fill(ui.Rect{X: x, Y: y, W: d, H: d}, bg, d/2)
+var (
+	//go:embed dailylogos/spotify.svg
+	spotifyBadgeData []byte
+	//go:embed dailylogos/netease-cloud-music.svg
+	neteaseBadgeData []byte
+	//go:embed dailylogos/qq-music-1.svg
+	qqBadgeData []byte
 
-	cx, cy := x+d/2, y+d/2
-	px := func(fx float32) float32 { return cx + fx*d }
-	py := func(fy float32) float32 { return cy + fy*d }
+	spotifyBadge = ui.MustParseSVG(spotifyBadgeData)
+	neteaseBadge = ui.MustParseSVG(neteaseBadgeData)
+	qqBadge      = ui.MustParseSVG(qqBadgeData)
+)
 
+func (c cover) badge() {
+	mark := spotifyBadge
 	switch c.src {
 	case searchSourceNetEase:
-		// NetEase Cloud Music's iconic spiral clef/note mark.
-		var outer ui.Path
-		outer.Cap(ui.RoundCap).Join(ui.RoundJoin)
-		outer.MoveTo(px(0.04), py(-0.30))
-		outer.CubeTo(px(-0.28), py(-0.26), px(-0.34), py(0.04), px(-0.20), py(0.22))
-		outer.CubeTo(px(-0.04), py(0.38), px(0.28), py(0.32), px(0.31), py(0.08))
-		outer.CubeTo(px(0.33), py(-0.10), px(0.16), py(-0.20), px(0.00), py(-0.16))
-		outer.CubeTo(px(-0.14), py(-0.12), px(-0.16), py(0.06), px(-0.04), py(0.13))
-		outer.CubeTo(px(0.06), py(0.19), px(0.15), py(0.10), px(0.12), py(-0.01))
-		outer.CubeTo(px(0.09), py(-0.11), px(0.03), py(-0.22), px(0.10), py(-0.32))
-		outer.CubeTo(px(0.14), py(-0.37), px(0.22), py(-0.34), px(0.24), py(-0.27))
-		c.p.StrokePath(&outer, max(1.3, d*0.092), fg)
-
+		mark = neteaseBadge
 	case searchSourceQQ:
-		// QQ Music's bold tilted eighth-note mark.
-		c.p.Transform(ui.Rotation(-12), cx, cy, func() {
-			// Tilted oval note head at bottom-left.
-			c.p.Transform(ui.Scaling(1.22, 0.92), px(-0.09), py(0.20), func() {
-				r := d * 0.145
-				c.p.Fill(ui.Rect{X: px(-0.09) - r, Y: py(0.20) - r, W: 2 * r, H: 2 * r}, fg, r)
-			})
-			// Bold stem rising from right side of note head.
-			sw := max(1.4, d*0.115)
-			c.p.Fill(ui.Rect{X: px(0.01), Y: py(-0.28), W: sw, H: d * 0.49}, fg, sw/2)
-			// Sweeping curved flag to the right.
-			var flag ui.Path
-			flag.MoveTo(px(0.05), py(-0.29))
-			flag.CubeTo(px(0.20), py(-0.25), px(0.32), py(-0.13), px(0.27), py(0.03))
-			flag.CubeTo(px(0.23), py(-0.08), px(0.14), py(-0.14), px(0.05), py(-0.15))
-			flag.Close()
-			c.p.FillPath(&flag, fg)
-		})
-
-	default:
-		// Spotify's three slightly tilted curved sound arcs.
-		arc := func(x0, y0, cx1, cy1, x1, y1, w float32) {
-			var p ui.Path
-			p.Cap(ui.RoundCap)
-			p.MoveTo(px(x0), py(y0))
-			p.QuadTo(px(cx1), py(cy1), px(x1), py(y1))
-			c.p.StrokePath(&p, max(1.2, d*w), fg)
-		}
-		arc(-0.27, -0.14, 0.03, -0.25, 0.29, -0.07, 0.105)
-		arc(-0.23, 0.03, 0.02, -0.06, 0.24, 0.09, 0.088)
-		arc(-0.18, 0.19, 0.01, 0.12, 0.18, 0.23, 0.072)
+		mark = qqBadge
 	}
+	d := c.s * 0.1
+	c.p.Image(mark, ui.Rect{X: c.x(0.05), Y: c.y(0.05), W: d, H: d}, ui.Contain)
 }
 
 // dotDate is the date in numerals alone: 12.07.
@@ -234,7 +199,7 @@ func (c cover) sunrise(now time.Time) {
 			}
 		}
 	}
-	c.badge(ink, ui.Hex("#FFD23F"))
+	c.badge()
 	c.stack(c.x(0.5), c.y(0.30), s*0.8,
 		coverLine{ui.Span{Text: "Your Daily Mix", Size: s * 0.088, Weight: 900, LetterSpacing: -s * 0.002, Color: ink}, 1.15},
 		coverLine{ui.Span{Text: dotDate(now), Font: coverNumeralFont, Size: s * 0.2, Weight: 900, LetterSpacing: -s * 0.008, Features: "tnum", Color: ink}, 1.0},
@@ -301,7 +266,7 @@ func (c cover) heat(now time.Time) {
 	p.StrokePath(loops(0.40, 0.10, 0.96, 0.26, 0.065, 3), w, violet)
 	p.StrokePath(loops(0.02, 0.93, 0.50, 0.97, 0.05, 2), w, violet)
 
-	c.badge(ink, lavender)
+	c.badge()
 	// The title, left, each line on a block of lavender.
 	all, total := c.lay(s*0.84, []coverLine{
 		{ui.Span{Text: "你的", Size: s * 0.08, Weight: 900, Color: ink}, 1.24},
@@ -346,7 +311,7 @@ func (c cover) equalizer(now time.Time) {
 		bar(col, min(4, 1+int(edge*1.4+coverHash(c.seed, col)*3.2)), false)
 		bar(col, min(3, int(edge*1.3+coverHash(c.seed, col+cols)*2.8)), true)
 	}
-	c.badge(ink, ui.Hex("#CBFF3E"))
+	c.badge()
 	c.stack(c.x(0.5), c.y(0.5), s*0.82,
 		coverLine{ui.Span{Text: "Your Daily Mix", Size: s * 0.088, Weight: 900, LetterSpacing: -s * 0.002, Color: ink}, 1.15},
 		coverLine{ui.Span{Text: dotDate(now), Font: coverNumeralFont, Size: s * 0.2, Weight: 900, LetterSpacing: -s * 0.008, Features: "tnum", Color: ink}, 1.0},
@@ -369,10 +334,6 @@ func (c cover) week(now time.Time) {
 	line.CubeTo(c.x(0.42), c.y(0.07), c.x(0.56), c.y(0.12), c.x(0.66), c.y(0.03))
 	line.CubeTo(c.x(0.69), c.y(0.00), c.x(0.70), c.y(-0.02), c.x(0.71), c.y(-0.04))
 	p.StrokePath(&line, max(1, s*0.0055), ink.Alpha(0.8))
-
-	no := ui.Span{Text: fmt.Sprintf("NO.%03d", now.YearDay()), Size: s * 0.042, Weight: 700, LetterSpacing: s * 0.004, Features: "tnum", Color: ink.Alpha(0.6)}
-	nw, _ := p.MeasureText(0, no)
-	p.RichText(c.x(0.94)-nw, c.y(0.067), 0, no)
 
 	// The week, Monday first.
 	today := (int(now.Weekday()) + 6) % 7
@@ -399,17 +360,8 @@ func (c cover) week(now time.Time) {
 	}
 	p.Fill(ui.Rect{X: c.r.X, Y: top, W: c.r.W, H: max(1, s*0.006)}, ink, 0)
 
-	c.badge(ink, paper)
-	all, total := c.lay(s*0.8, []coverLine{
-		{ui.Span{Text: "你的", Size: s * 0.07, Weight: 900, Color: ink}, 1.3},
-		{ui.Span{Text: "每日推荐", Size: s * 0.15, Weight: 900, LetterSpacing: s * 0.004, Color: ink}, 1.12},
-		{ui.Span{Text: fmt.Sprintf("%d月 · %s", now.Month(), weekday(now)), Size: s * 0.048, Weight: 700, LetterSpacing: s * 0.003, Color: ink.Alpha(0.55)}, 1.6},
-	})
-	y := c.y(0.34) - total/2
-	for _, l := range all {
-		p.RichText(c.x(0.08), y+(l.box-l.h)/2, 0, l.sp)
-		y += l.box
-	}
+	c.badge()
+	c.stack(c.x(0.5), c.y(0.345), s*0.88, coverLine{ui.Span{Text: "每日推荐", Size: s * 0.17, Weight: 900, LetterSpacing: s * 0.004, Color: ink}, 1.12})
 	// Today's date, large over the week, outlined in ink.
 	c.stack(c.x(0.5), c.y(0.8), s*0.9, coverLine{ui.Span{
 		Text: fmt.Sprintf("%02d", now.Day()), Font: coverNumeralFont, Size: s * 0.34, Weight: 900, LetterSpacing: -s * 0.01, Features: "tnum",
@@ -450,7 +402,7 @@ func (c cover) glow(now time.Time) {
 		p.Fill(ui.Rect{X: x, Y: y, W: dot, H: dot}, white.Alpha(0.04+0.08*coverHash(c.seed, 3*i+2)), 0)
 	}
 
-	c.badge(lilac, ui.Hex("#161214"))
+	c.badge()
 	c.stack(c.x(0.5), c.y(0.27), s*0.8,
 		coverLine{ui.Span{Text: "Your Daily", Size: s * 0.125, Weight: 900, LetterSpacing: -s * 0.003, Color: lilac}, 1.0},
 		coverLine{ui.Span{Text: "Mix", Size: s * 0.125, Weight: 900, LetterSpacing: -s * 0.003, Color: lilac}, 1.0},
