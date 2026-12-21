@@ -24,7 +24,9 @@ jobs:
       - name: Run Go tests
         env:
           CGO_ENABLED: '0'
-        run: go test -short ./internal/...
+        run: |
+          . ./scripts/windows-memory.ps1
+          go test -short ./internal/... github.com/egoist/mygo/internal/gpu/d3d11
 
       - name: Cache NSIS for Windows installer
         uses: actions/cache@v4
@@ -56,6 +58,7 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
+          . ./scripts/windows-memory.ps1
           go tool mygo build -platform windows/amd64
           $ver = (Get-Content mygo.json | ConvertFrom-Json).version
           mkdir dist-win | Out-Null

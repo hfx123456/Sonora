@@ -462,21 +462,22 @@ type WindowOptions struct {
 	// Width and Height.
 	StateBounds *Rect
 
-	Resizable      bool
-	Movable        bool
-	Minimizable    bool
-	Maximizable    bool
-	Closable       bool
-	Focusable      bool
-	Fullscreenable bool
-	AlwaysOnTop    bool
-	FullScreen     bool
-	Maximized      bool
-	SkipTaskbar    bool
-	AutoHideMenu   bool
-	HasShadow      bool
-	Frameless      bool
-	Transparent    bool
+	Resizable       bool
+	Movable         bool
+	Minimizable     bool
+	Maximizable     bool
+	Closable        bool
+	Focusable       bool
+	Fullscreenable  bool
+	AlwaysOnTop     bool
+	FullScreen      bool
+	Maximized       bool
+	SkipTaskbar     bool
+	BackgroundAudio bool
+	AutoHideMenu    bool
+	HasShadow       bool
+	Frameless       bool
+	Transparent     bool
 	// ConsumeActivationClick withholds the activation press from a
 	// window's content (macOS, Windows). Other platforms ignore it.
 	ConsumeActivationClick bool

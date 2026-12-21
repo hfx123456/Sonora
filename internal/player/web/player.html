@@ -153,11 +153,11 @@ window.vinyl = {
       // The hidden audio page handles small fMP4 segments and has no UI
       // to paint. Avoid a separate JS worker for every song.
       enableWorker: videoPage,
-      maxBufferLength: videoPage ? 30 : 24,
-      maxMaxBufferLength: videoPage ? 60 : 30,
-      maxBufferSize: (videoPage ? 60 : 1) * 1024 * 1024,
+      maxBufferLength: videoPage ? 30 : 16,
+      maxMaxBufferLength: videoPage ? 60 : 24,
+      maxBufferSize: (videoPage ? 60 : 0.5) * 1024 * 1024,
       capLevelToPlayerSize: videoPage,
-      backBufferLength: videoPage ? 30 : 10,
+      backBufferLength: videoPage ? 30 : 5,
       drmSystems: { [keySystem]: { licenseUrl: '/license?gen=' + gen, serverCertificateUrl: '/cert?gen=' + gen } },
     });
     // tries counts the recoveries, four at most; want is whether to play;

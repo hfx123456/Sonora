@@ -346,6 +346,14 @@ func (w *window) setUp(controller uintptr) {
 	} else {
 		comCall(controller, ctlPutIsVisible, 1)
 		w.resizeWebView()
+		// The host stays hidden, but hiding the controller as well can
+		// defer the first media load indefinitely. Never suspend playback.
+		if o.BackgroundAudio {
+			if wv19 := queryInterface(w.webview, &iidICoreWebView2_19); wv19 != 0 {
+				comCall(wv19, wv19PutMemoryUsageTargetLevel, memoryUsageTargetLow)
+				release(wv19)
+			}
+		}
 	}
 	w.layoutControls() // above the webview's window
 	w.syncWebViewEnabled()

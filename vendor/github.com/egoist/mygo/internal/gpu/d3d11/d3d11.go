@@ -862,13 +862,10 @@ func (r *Renderer) Release() {
 		free(&p.ps)
 	}
 	free(&r.shaderCB)
-	r.trimBlurred(0)
+	r.releaseBlurTargets()
 	r.blurred = nil
-	for _, t := range []*texture{&r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1], &r.stops} {
-		free(&t.rtv)
-		free(&t.srv)
-		free(&t.tex)
-	}
+	free(&r.stops.rtv)
+	freeTexture(&r.stops)
 	// The target goes first: a window has one at most, which another
 	// renderer of it then makes.
 	for _, p := range []*uintptr{&r.visual, &r.target, &r.dcomp, &r.rtv, &r.swapChain2, &r.swapChain, &r.instBuf, &r.cbuf, &r.passCB} {
@@ -1595,6 +1592,31 @@ func (r *Renderer) nextBlurred(w, h int) *texture {
 	return out
 }
 
+// All blur passes rebuild their contents on draw. Clear the dimensions too,
+// since fitBackdrop and blurImage use them to skip matching allocations.
+func (r *Renderer) releaseBlurTargets() bool {
+	removed := len(r.blurred) != 0
+	r.trimBlurred(0)
+	r.used = 0
+	return r.trimScratch(0) || removed
+}
+
+// During continuous playback idle trimming may never run. Keep each set
+// warm while it is being used, even when only some frames need a blur.
+func (r *Renderer) trimScratch(age uint64) bool {
+	removed := false
+	for _, t := range []*texture{&r.grab, &r.backdrop[0], &r.backdrop[1], &r.blurTmp[0], &r.blurTmp[1]} {
+		if r.frame-t.lastFrame < age {
+			continue
+		}
+		removed = removed || t.tex != 0
+		free(&t.rtv)
+		freeTexture(t)
+		*t = texture{}
+	}
+	return removed
+}
+
 // trimBlurred releases the outputs no longer needed after a transition.
 func (r *Renderer) trimBlurred(keep int) {
 	for i := keep; i < len(r.blurred); i++ {
@@ -1621,6 +1643,7 @@ func (r *Renderer) blurImage(img *scene.Image, bk scene.Backdrop) uintptr {
 				return 0
 			}
 		}
+		r.blurTmp[i].lastFrame = r.frame
 	}
 	out := r.nextBlurred(w, h)
 	if out.tex == 0 || out.w != w || out.h != h {
@@ -1704,12 +1727,20 @@ func (r *Renderer) fitBackdrop(b *gpu.Builder) error {
 			return err
 		}
 	}
+	if aw > 0 && ah > 0 {
+		r.grab.lastFrame = r.frame
+	}
 	if w > r.backdrop[0].w || h > r.backdrop[0].h {
 		w, h = max(w+w/4, r.backdrop[0].w), max(h+h/4, r.backdrop[0].h)
 		for i := range r.backdrop {
 			if err := r.newTarget(&r.backdrop[i], w, h, true); err != nil {
 				return err
 			}
+		}
+	}
+	if w > 0 && h > 0 {
+		for i := range r.backdrop {
+			r.backdrop[i].lastFrame = r.frame
 		}
 	}
 	return nil
@@ -2054,7 +2085,7 @@ func (r *Renderer) TrimIdleImages() {
 	for _, t := range r.canvases {
 		t.b.TrimIdleMasks()
 	}
-	removed := false
+	removed := r.releaseBlurTargets()
 	for id, t := range r.images {
 		if t.chroma == nil && t.source.Value() == nil {
 			freeTexture(t)
@@ -2085,6 +2116,7 @@ func (r *Renderer) TrimIdleImages() {
 
 // sweep frees the textures of images no frame drew for a while.
 func (r *Renderer) sweep() {
+	r.trimScratch(240)
 	for id, t := range r.images {
 		// Reclaim collected images on the first sweep after a page switch.
 		// Keep live images available for scrolling back.

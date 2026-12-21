@@ -161,6 +161,9 @@ type WindowOptions struct {
 	Maximized bool
 	// SkipTaskbar hides the window from the taskbar (Linux, Windows).
 	SkipTaskbar bool
+
+	// BackgroundAudio requests lower WebView2 memory use for a hidden audio window.
+	BackgroundAudio bool
 	// AutoHideMenuBar keeps the window's menu bar out of sight until the
 	// user presses Alt or F10, and hides it again once they leave it
 	// (Linux, Windows). Its keyboard shortcuts work all along.
@@ -807,6 +810,7 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 		FullScreen:        o.FullScreen,
 		Maximized:         o.Maximized,
 		SkipTaskbar:       o.SkipTaskbar,
+		BackgroundAudio:   o.BackgroundAudio && o.Hidden,
 		AutoHideMenu:      o.AutoHideMenuBar,
 		HasShadow:         !o.DisableShadow,
 		Frameless:         o.Frameless,

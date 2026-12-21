@@ -1,6 +1,7 @@
 package d3d11
 
 import (
+	"image"
 	"runtime"
 	"testing"
 	"weak"
@@ -24,6 +25,60 @@ func TestReclaimHiddenLayers(t *testing.T) {
 	}
 	runtime.KeepAlive(hidden)
 	runtime.KeepAlive(kept)
+}
+
+// Idle blur passes kept their largest targets and stale sizes could skip reallocation on wake.
+func TestReleaseBlurTargets(t *testing.T) {
+	size := texture{w: 1920, h: 1080}
+	r := Renderer{grab: size, backdrop: [2]texture{size, size}, blurTmp: [2]texture{size, size},
+		blurred: []texture{size}, used: 1}
+	if !r.releaseBlurTargets() || r.releaseBlurTargets() {
+		t.Fatal("expected just one release")
+	}
+	for _, target := range []texture{r.grab, r.backdrop[0], r.backdrop[1], r.blurTmp[0], r.blurTmp[1], *r.nextBlurred(1920, 1080)} {
+		if target.w != 0 || target.h != 0 {
+			t.Fatal("a released target still appears to fit")
+		}
+	}
+}
+
+// A same-size backdrop must get usable D3D views again after an idle trim.
+func TestBackdropAfterIdle(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	hwnd, err := newHiddenWindow(320, 240)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer destroyWindow(hwnd)
+	r, err := New(hwnd)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer r.Release()
+	r.b.Backdrops = []scene.Backdrop{{Area: image.Rect(0, 0, 320, 240), Down: 2}}
+	for range 2 {
+		if err := r.fitBackdrop(&r.b); err != nil {
+			t.Fatal(err)
+		}
+		if r.grab.srv == 0 || r.backdrop[0].rtv == 0 || r.backdrop[1].rtv == 0 {
+			t.Fatal("missing backdrop views")
+		}
+		r.TrimIdleImages()
+		if r.grab.tex != 0 || r.backdrop[0].tex != 0 || r.backdrop[1].tex != 0 {
+			t.Fatal("idle renderer retained backdrop textures")
+		}
+	}
+}
+
+// Continuous playback should retire old backdrop buffers without dropping a recent image blur.
+func TestSweepScratch(t *testing.T) {
+	r := Renderer{frame: 300, grab: texture{w: 1024, lastFrame: 50}}
+	r.blurTmp[0] = texture{w: 128, lastFrame: 299}
+	r.sweep()
+	if r.grab.w != 0 || r.blurTmp[0].w != 128 {
+		t.Fatal("sweep did not respect each target's last use")
+	}
 }
 
 // Reordering blurred rows must reuse fitting textures without overwriting a current frame input.

@@ -85,7 +85,8 @@ func NewWeb() (*Web, error) {
 	}
 	w.win = mygo.NewWindow(mygo.WindowOptions{
 		Title: "Vinyl", Width: 320, Height: 240, Hidden: true, SkipTaskbar: true,
-		URL: "http://" + w.addr + "/?ks=" + keySystem,
+		BackgroundAudio: true,
+		URL:             "http://" + w.addr + "/?ks=" + keySystem,
 	})
 	keepAwake(w.win)
 	go w.run()
@@ -675,7 +676,7 @@ type webOut struct {
 	running         bool // the page plays it: its time moves
 	playing         bool // it was asked to play, and has not ended
 	played          bool // audio reached playing at least once
-	asked           int // how many times Vinyl asked the page to play or pause
+	asked           int  // how many times Vinyl asked the page to play or pause
 	seekPending     *time.Duration
 	seekAt          time.Time
 	seekSeq         int

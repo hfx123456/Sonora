@@ -25,6 +25,8 @@ go test ./...
 CGO_ENABLED=0 go build -trimpath -ldflags="-H windowsgui -s -w" -o outputs/Sonora.exe .
 ```
 
+Windows 发布流程在独立的 PowerShell 进程中先执行 `. ./scripts/windows-memory.ps1`，再执行测试或构建命令。本地复现时也在同一个临时 PowerShell 会话里依次执行这两步。脚本通过 GOFLAGS 的 overlay 让已核对源码的 Go 1.27 按需分配 32 MiB 的熵源工作区，不改本机 Go 安装。关闭会话即恢复原配置。源码不匹配或指定了 GOFIPS140 模块时使用原版工具链。需要合规认证的构建请直接跳过脚本。
+
 macOS 的 app 和 dmg 用 MyGo 自带的打包命令（在 Mac 上跑，产物在 `build/darwin-arm64/`，加 `-skip-dmg` 只出 app）：
 
 ```
