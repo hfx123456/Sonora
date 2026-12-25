@@ -985,7 +985,8 @@ func (a *app) localMusicPage(c *ui.Context) {
 					a.playQueue(tracks, firstPlayable(tracks))
 				}
 				if len(tracks) > 0 {
-					ui.Button(c.Key("add-local-hybrid"), "添加到混合歌单").Menu(func(m *ui.Menu) {
+					btn := ui.Button(c.Key("add-local-hybrid"), "添加到混合歌单")
+					a.attachMenu(c, btn, func(m *ui.Menu) {
 						a.tracksToHybridMenu(m, "本地与云盘音乐", tracks)
 					})
 				}

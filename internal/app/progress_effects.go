@@ -94,7 +94,7 @@ func (a *app) progressStyleButton(c *ui.Context) {
 	}
 	b := iconButton(c.Key("progress-style-btn"), iconSparkles, 16, col, "进度条样式").
 		Tooltip("进度条样式：" + progressStyleLabel(cur))
-	b.Menu(a.progressStyleMenu)
+	a.attachMenuAbove(c, b, a.progressStyleMenu)
 }
 
 // vibrantProgressColors guarantees a crisp, lively dual-tone gradient even when

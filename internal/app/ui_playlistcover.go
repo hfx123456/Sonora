@@ -289,7 +289,7 @@ func (a *app) playlistCoverButton(c *ui.Context, pl *spotify.Playlist) {
 	b := ui.ButtonBase(c.Key("playlist-cover")).Size(playlistCoverSize, playlistCoverSize).Shrink(0).Radius(14).
 		FocusRing(false).Cursor(ui.CursorPointer).Label("更换歌单封面").Tooltip("点击更换歌单封面").
 		Shadow(0, 12, 28, -10, p.cardShade)
-	b.Menu(func(m *ui.Menu) {
+	a.attachMenu(c, b, func(m *ui.Menu) {
 		if m.Item("选择本地图片…").Chosen() {
 			a.pickLocalPlaylistCover(pl.ID)
 		}

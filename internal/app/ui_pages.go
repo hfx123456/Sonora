@@ -341,7 +341,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 						a.shuffleHybridPlaylist(pl.ID)
 					}
 					importBtn := a.secondaryPillButton(c.Key("import-hybrid"), iconPlus, "导入歌单")
-					importBtn.Menu(func(m *ui.Menu) {
+					a.attachMenu(c, importBtn, func(m *ui.Menu) {
 						a.hybridImportSourcesMenu(m, pl.ID)
 					})
 				} else {
@@ -355,7 +355,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 				}
 				if pl.NetEase() || pl.QQMusic() {
 					toHybrid := a.secondaryPillButton(c.Key("ext-to-hybrid"), iconPlus, "加入混合歌单")
-					toHybrid.Menu(func(m *ui.Menu) {
+					a.attachMenu(c, toHybrid, func(m *ui.Menu) {
 						a.playlistToHybridMenuItems(m, pl)
 					})
 				}
@@ -372,7 +372,7 @@ func (a *app) playlistHeader(c *ui.Context, pl *spotify.Playlist) {
 				isShow := strings.HasPrefix(pl.ID, "spotify:show:")
 				if mine != nil || a.inLibrary(pl.ID) || !isShow {
 					more := iconButton(c.Key("more"), iconMore, 18, p.muted, "更多")
-					more.Menu(func(m *ui.Menu) {
+					a.attachMenu(c, more, func(m *ui.Menu) {
 						hasTop := false
 						if pl.Hybrid() {
 							if m.Item("顺序播放").Chosen() {
@@ -809,8 +809,8 @@ func (a *app) trackRows(c *ui.Context, tracks []spotify.Track, covers bool, head
 		tr := &tracks[i]
 		playing := cur != nil && cur.ID == tr.ID
 		canDragHybrid := spotify.IsHybridPlaylistID(pid) && a.playlistSorts[pid] == playlistOriginal && strings.TrimSpace(a.playlistQueries[pid]) == "" && tr.UID != ""
-		row := ui.ButtonBase(c.Key(tr.ID)).Height(54).PaddingX(12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
-			ContextMenu(a.songItems(tr, pid))
+		row := ui.ButtonBase(c.Key(tr.ID)).Height(54).PaddingX(12).Gap(14).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
+		a.attachContextMenu(c, row, a.songItems(tr, pid))
 		draggingThis := canDragHybrid && a.hybridTrackDrag.active && a.hybridTrackDrag.dragged && a.hybridTrackDrag.pid == pid && a.hybridTrackDrag.uid == tr.UID
 		dropAbove := canDragHybrid && a.hybridTrackDrag.active && a.hybridTrackDrag.dragged && a.hybridTrackDrag.pid == pid && a.hybridTrackDrag.targetIdx == i && a.hybridTrackDrag.targetIdx < a.hybridTrackDrag.fromIdx
 		dropBelow := canDragHybrid && a.hybridTrackDrag.active && a.hybridTrackDrag.dragged && a.hybridTrackDrag.pid == pid && a.hybridTrackDrag.targetIdx == i && a.hybridTrackDrag.targetIdx > a.hybridTrackDrag.fromIdx

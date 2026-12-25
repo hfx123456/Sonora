@@ -1273,7 +1273,7 @@ func (a *app) myPlaylist(c *ui.Context, pl *spotify.Playlist, mine, grid, pinned
 			ui.Icon(c, iconPin).Size(12, 12).TextColor(pinColor).Shrink(0)
 		}
 	})
-	b.ContextMenu(func(m *ui.Menu) {
+	a.attachContextMenu(c, b, func(m *ui.Menu) {
 		if pinned || a.isPlaylistPinned(pl.ID) {
 			if m.Item("取消置顶").Chosen() {
 				a.togglePlaylistPinned(pl.ID)

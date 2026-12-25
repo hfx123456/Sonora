@@ -425,9 +425,60 @@ func (a *app) searchField(c *ui.Context, inputKey any, clearKey string, box *ui.
 func (a *app) styleGlassPanel(panel ui.Element, radius float32, fill, edge ui.Color, shadowBlur, shadowY float32, shadowColor ui.Color) {
 	if a.glassEnabled() {
 		panel.Radius(radius).Material(a.liquidGlass(false, ui.Color{}))
+		if fill.R > 128 {
+			panel.Shadow(0, 6, 20, -4, ui.RGBA(0, 0, 0, 0.12))
+		}
 		return
 	}
 	panel.Radius(radius).Background(fill).Border(0.5, edge).Shadow(0, shadowY, shadowBlur, -4, shadowColor)
+}
+
+// stylePopoverMenuPanel gives in-window popup and context menus the same
+// floating Liquid Glass / frosted panel look as Sonora's other popovers
+// (credits card, volume, device picker, and account menu).
+func (a *app) stylePopoverMenuPanel(panel ui.Element, dark bool) {
+	pop := popoverColors(dark)
+	panel.NoShadow().Border(0, ui.Transparent).Background(ui.Transparent).
+		Padding(5).Gap(1).MinWidth(164).FontSize(13).AttachEdgeMargin(10)
+	a.styleGlassPanel(panel, 14, pop.fill, pop.edge, 24, 8, ui.RGBA(0, 0, 0, 0.2))
+}
+
+func (a *app) stylePopoverMenuItem(item ui.Element) {
+	item.Padding(6, 10).Radius(8)
+}
+
+func (a *app) popoverMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
+	dark := c.Theme().Dark
+	return ui.PopoverMenuOptions{
+		Panel: func(panel ui.Element) { a.stylePopoverMenuPanel(panel, dark) },
+		Item:  a.stylePopoverMenuItem,
+	}
+}
+
+func (a *app) popoverMenuButtonOptions(c *ui.Context, at, self ui.Anchor) ui.PopoverMenuButtonOptions {
+	dark := c.Theme().Dark
+	return ui.PopoverMenuButtonOptions{
+		At:    at,
+		Self:  self,
+		Panel: func(panel ui.Element) { a.stylePopoverMenuPanel(panel, dark) },
+		Item:  a.stylePopoverMenuItem,
+	}
+}
+
+func (a *app) attachContextMenu(c *ui.Context, el ui.Element, build func(m *ui.Menu)) ui.Element {
+	return el.PopoverMenu(build, a.popoverMenuOptions(c))
+}
+
+func (a *app) attachMenu(c *ui.Context, el ui.Element, build func(m *ui.Menu)) ui.Element {
+	return el.PopoverMenuButton(build, a.popoverMenuButtonOptions(c, 0, 0))
+}
+
+func (a *app) attachMenuAt(c *ui.Context, el ui.Element, at, self ui.Anchor, build func(m *ui.Menu)) ui.Element {
+	return el.PopoverMenuButton(build, a.popoverMenuButtonOptions(c, at, self))
+}
+
+func (a *app) attachMenuAbove(c *ui.Context, el ui.Element, build func(m *ui.Menu)) ui.Element {
+	return el.PopoverMenuButton(build, a.popoverMenuButtonOptions(c, ui.AnchorTopEnd, ui.AnchorBottomEnd))
 }
 
 // styleBorderlessCard keeps shortcut, home, chart, playlist, and artist cards

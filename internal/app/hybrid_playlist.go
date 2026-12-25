@@ -518,7 +518,11 @@ func (a *app) removeFromHybrid(pid, uid string) {
 	if !a.commitHybridStore(prev) {
 		return
 	}
-	a.toast = "已从混合歌单移除"
+	if name := strings.TrimSpace(entry.Name); name != "" {
+		a.toast = "已从「" + name + "」移除"
+	} else {
+		a.toast = "已从当前混合歌单移除"
+	}
 }
 
 func (a *app) moveHybridTrack(pid, uid string, delta int) {

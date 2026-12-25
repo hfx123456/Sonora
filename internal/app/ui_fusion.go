@@ -81,7 +81,8 @@ func (a *app) fusionButton(c *ui.Context) {
 	if a.settings.FusionPanel || a.settings.FusionMode != "" {
 		color = ui.RGB(0, 174, 211)
 	}
-	iconButton(c.Key("fusion"), iconFusion, 18, color, "Fusion 双语歌词").Menu(a.fusionMenu)
+	b := iconButton(c.Key("fusion"), iconFusion, 18, color, "Fusion 双语歌词")
+	a.attachMenuAbove(c, b, a.fusionMenu)
 }
 
 func (a *app) fusionMenu(menu *ui.Menu) {
@@ -214,7 +215,8 @@ func (a *app) fusionPanel(c *ui.Context) {
 				} else {
 					ui.Text(c, "歌词").FontSize(16).Grow(1)
 				}
-				iconButton(c.Key("options"), iconMore, 18, white.Alpha(0.65), "歌词选项").Menu(a.fusionMenu)
+				opts := iconButton(c.Key("options"), iconMore, 18, white.Alpha(0.65), "歌词选项")
+				a.attachMenuAt(c, opts, ui.AnchorBottomEnd, ui.AnchorTopEnd, a.fusionMenu)
 				if iconButton(c.Key("close"), iconX, 15, white.Alpha(0.65), "关闭双语歌词面板").Clicked() {
 					a.toggleFusionPanel()
 				}

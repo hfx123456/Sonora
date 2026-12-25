@@ -342,10 +342,40 @@ func (a *app) hybridPlaylistItems(m *ui.Menu, tr *spotify.Track, pid string, lea
 		}
 	})
 	if spotify.IsHybridPlaylistID(pid) && tr.UID != "" {
-		if m.Item("从混合歌单移除").Chosen() {
+		label, tip := removeFromHybridLabel(a.hybridPlaylistName(pid))
+		it := m.Item(label)
+		if tip != "" {
+			it.Tooltip(tip)
+		}
+		if it.Chosen() {
 			a.removeFromHybrid(pid, tr.UID)
 		}
 	}
+}
+
+func (a *app) hybridPlaylistName(pid string) string {
+	if i := a.hybridEntryIndex(pid); i >= 0 {
+		if name := strings.TrimSpace(a.hybridStore.entries[i].Name); name != "" {
+			return name
+		}
+	}
+	if pl := a.playlists[pid]; pl != nil {
+		return strings.TrimSpace(pl.Name)
+	}
+	return ""
+}
+
+func removeFromHybridLabel(name string) (label, tip string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "从当前混合歌单移除", ""
+	}
+	runes := []rune(name)
+	const maxRunes = 14
+	if len(runes) > maxRunes {
+		return "从「" + string(runes[:maxRunes]) + "…」移除", "从混合歌单「" + name + "」移除"
+	}
+	return "从「" + name + "」移除", ""
 }
 
 // playlistItems are the items of a song's menu that put it in the

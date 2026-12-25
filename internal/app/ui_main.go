@@ -39,6 +39,7 @@ func (a *app) view(c *ui.Context) {
 	t.Selection = p.accent.Alpha(0.3)
 	t.Font = appFont
 	c.SetTheme(&t)
+	c.SetMenuPresentation(ui.PopoverMenus)
 
 	a.recSeen = false
 	defer func() {

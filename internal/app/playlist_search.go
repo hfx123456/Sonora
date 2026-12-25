@@ -163,7 +163,7 @@ func (a *app) trackSearchRow(c *ui.Context, rowKey, capsuleKey, inputKey any, cl
 			ui.Text(c, playlistSortLabels[*order]).FontSize(12).FontWeight(500).TextColor(a.pal.muted).SingleLine()
 			ui.Icon(c, iconDown).Size(12, 12).TextColor(a.pal.muted)
 		})
-		b.Menu(func(m *ui.Menu) {
+		a.attachMenuAt(c, b, ui.AnchorBottomEnd, ui.AnchorTopEnd, func(m *ui.Menu) {
 			for i, itemLabel := range playlistSortLabels {
 				if m.Item(itemLabel).Checked(*order == playlistSort(i)).Chosen() {
 					*order = playlistSort(i)

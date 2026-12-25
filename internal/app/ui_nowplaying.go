@@ -92,6 +92,7 @@ func (a *app) nowPlayingLayer(c *ui.Context, open, settled bool) {
 		// that dark canvas even when the library uses the light appearance.
 		theme := *ui.DarkTheme()
 		theme.Font, theme.Accent = c.Theme().Font, c.Theme().Accent
+		theme.AccentHover, theme.AccentPressed, theme.AccentText = c.Theme().AccentHover, c.Theme().AccentPressed, c.Theme().AccentText
 		ui.Themed(c, &theme).Fill().Background(ui.Transparent).Children(func() { a.nowPlayingView(c) })
 	})
 }
@@ -791,8 +792,8 @@ func (a *app) queuePane(c *ui.Context) {
 		i := order[r]
 		tr := &pl.Queue()[i]
 		playing := r == at
-		row := ui.ButtonBase(c.Key(i)).Height(58).PaddingX(10).Gap(14).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tr.Name).
-			ContextMenu(a.songItems(tr, ""))
+		row := ui.ButtonBase(c.Key(i)).Height(58).PaddingX(10).Gap(14).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tr.Name)
+		a.attachContextMenu(c, row, a.songItems(tr, ""))
 		switch {
 		case playing:
 			row.Background(white.Alpha(0.12))

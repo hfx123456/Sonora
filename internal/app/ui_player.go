@@ -46,7 +46,7 @@ func (a *app) scrubber(c *ui.Context, st *scrubState, track, fill ui.Color, heig
 	}
 	s := ui.SliderBase(c, &st.v, 0, max(dur, 1)).Height(height).FocusRing(false).Label("播放进度").Cursor(ui.CursorPointer)
 	if smoke.A > 0 {
-		s.ContextMenu(a.progressStyleMenu)
+		a.attachContextMenu(c, s, a.progressStyleMenu)
 	}
 	// The press and its release come to the bar wherever the pointer is,
 	// and go on to the slider, which follows the pointer.
