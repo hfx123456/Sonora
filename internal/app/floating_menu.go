@@ -76,6 +76,13 @@ type floatingMenuSession struct {
 	rootScroll ui.ScrollState
 	subScroll  ui.ScrollState
 
+	rootPtrInit bool
+	rootLastPtr [2]float32
+	rootLastOver bool
+	subPtrInit  bool
+	subLastPtr  [2]float32
+	subLastOver bool
+
 	closeSubTimer *time.Timer
 	subHovered    bool
 	onClose       func()
@@ -194,6 +201,9 @@ func (s *floatingMenuSession) openSubmenu(idx int, rowBounds ui.Rect, focusFirst
 	}
 	s.subScroll = ui.ScrollState{}
 	s.subHovered = false
+	s.subPtrInit = false
+	s.subLastPtr = [2]float32{}
+	s.subLastOver = false
 	if s.rootWin == nil {
 		return
 	}
@@ -480,10 +490,15 @@ func (s *floatingMenuSession) renderMenu(c *ui.Context, items []floatingMenuItem
 
 	const rad float32 = 14
 	wrap := ui.Box(c.Key("float-menu-wrap")).Padding(floatingMenuPad)
+	px, py, over := wrap.PointerPosition()
 	if !isRoot {
+		wasSubHovered := s.subHovered
 		s.subHovered = wrap.Hovered()
 		if s.subHovered {
 			s.stopSubTimer()
+		}
+		if s.subHovered != wasSubHovered && s.rootWin != nil {
+			s.rootWin.Invalidate()
 		}
 	}
 	wrap.Children(func() {
@@ -507,27 +522,59 @@ func (s *floatingMenuSession) renderMenu(c *ui.Context, items []floatingMenuItem
 					drawMiniSoftRim(pt, r, rad, pal.dark, false)
 				})
 			card.Children(func() {
+				// Phase 1: create all rows first and read their hover state before
+				// styling any row, so moving the pointer never paints two items
+				// highlighted in the same frame.
+				rows := make([]ui.Element, len(items))
+				hoveredIdx := -1
 				for i, it := range items {
 					if it.separator {
 						ui.Box(c.Key(i)).Height(1).Margin(4, 8).Background(sepCol).Shrink(0)
 						continue
 					}
-					hasSub := len(it.submenu) > 0
 					row := ui.ButtonBase(c.Key(i)).Row().
 						AlignItems(ui.Center).Gap(8).Padding(6, 10).Radius(8).Shrink(0).
 						FocusRing(false).Label(it.label).Disabled(it.disabled)
 					if isRoot && i < len(s.rowHandles) {
 						row.Bind(&s.rowHandles[i])
 					}
+					if !it.disabled && row.Hovered() {
+						hoveredIdx = i
+					}
+					rows[i] = row
+				}
 
-					hovered := !it.disabled && row.Hovered()
-					if hovered {
-						if isRoot {
+				ptrInit := &s.rootPtrInit
+				lastPtr := &s.rootLastPtr
+				lastOver := &s.rootLastOver
+				if !isRoot {
+					ptrInit = &s.subPtrInit
+					lastPtr = &s.subLastPtr
+					lastOver = &s.subLastOver
+				}
+				pointerMoved := false
+				if !*ptrInit {
+					*ptrInit = true
+					*lastPtr = [2]float32{px, py}
+					*lastOver = over
+					if hoveredIdx >= 0 {
+						pointerMoved = true
+					}
+				} else if over != *lastOver || (over && (px != lastPtr[0] || py != lastPtr[1])) {
+					pointerMoved = true
+					*lastPtr = [2]float32{px, py}
+					*lastOver = over
+				}
+
+				if pointerMoved {
+					if isRoot {
+						s.hiRoot = hoveredIdx
+						if hoveredIdx >= 0 {
 							s.inSub = false
-							s.hiRoot = i
-							if hasSub {
-								if s.subIdx != i {
-									idx := i
+							it := items[hoveredIdx]
+							if len(it.submenu) > 0 {
+								if s.subIdx != hoveredIdx {
+									idx := hoveredIdx
 									rb := s.rowHandles[idx].Bounds(c)
 									if s.app != nil {
 										s.app.post(func() { s.openSubmenu(idx, rb, false) })
@@ -540,22 +587,35 @@ func (s *floatingMenuSession) renderMenu(c *ui.Context, items []floatingMenuItem
 							} else if s.subIdx >= 0 {
 								s.scheduleCloseSubmenu()
 							}
-						} else {
-							s.hiSub = i
+						} else if s.subIdx >= 0 && !s.subHovered {
+							s.scheduleCloseSubmenu()
+						}
+					} else {
+						s.hiSub = hoveredIdx
+						if hoveredIdx >= 0 {
 							s.inSub = true
 						}
 					}
+				}
+
+				// Phase 2: style every row from the single settled highlight index.
+				for i, it := range items {
+					if it.separator {
+						continue
+					}
+					row := rows[i]
+					hasSub := len(it.submenu) > 0
 
 					active := false
 					subTrail := false
 					if isRoot {
-						if s.subIdx == i && s.inSub {
+						if s.subIdx == i && (s.inSub || s.subHovered || s.hiRoot != i) {
 							subTrail = true
-						} else if s.hiRoot == i || hovered {
+						} else if s.hiRoot == i {
 							active = true
 						}
 					} else {
-						active = s.hiSub == i || hovered
+						active = s.hiSub == i
 					}
 
 					fg := pal.text

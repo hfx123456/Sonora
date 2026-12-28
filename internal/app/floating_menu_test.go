@@ -139,6 +139,63 @@ func TestFloatingMenuMiniTrackSnapshot(t *testing.T) {
 	}
 }
 
+// Regression: moving the pointer downward from one floating menu item to the
+// next previously painted both items red in the same frame because hiRoot was
+// updated mid-loop after the earlier row had already been styled.
+func TestFloatingMenuHoverHighlightsOnlyOneItem(t *testing.T) {
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.postHook = func(fn func()) { fn() }
+	a.pl.Cue([]spotify.Track{{ID: "t1", Name: "深海少女", Artists: []spotify.Artist{{Name: "Yuuyu"}}, Duration: 220000}})
+
+	items := a.buildMiniMenuItems()
+	s := &floatingMenuSession{
+		app:        a,
+		items:      items,
+		rowHandles: make([]ui.Handle, len(items)),
+		hiRoot:     -1,
+		subIdx:     -1,
+		hiSub:      -1,
+	}
+	tt := ui.NewTester(s.rootView, 260, 420)
+	tt.Frame()
+
+	barRect, ok1 := tt.Find("紧凑长条")
+	cardRect, ok2 := tt.Find("封面卡片")
+	if !ok1 || !ok2 {
+		t.Fatalf("items not found: ok1=%v ok2=%v", ok1, ok2)
+	}
+	isAccent := func(img *image.RGBA, r ui.Rect) bool {
+		// Sample left edge of row pill (clear of checkmark/text) for red accent fill.
+		x := int(r.X + 4)
+		y := int(r.Y + r.H/2)
+		c := img.RGBAAt(x, y)
+		return c.R > 190 && c.G < 95 && c.B < 95
+	}
+
+	// Hover "紧凑长条" first (check immediately after Move without an extra Frame).
+	tt.Move(barRect.X+barRect.W/2, barRect.Y+barRect.H/2)
+	img1 := tt.Image()
+	if !isAccent(img1, barRect) || isAccent(img1, cardRect) {
+		t.Fatalf("after hovering 紧凑长条: barAccent=%v cardAccent=%v", isAccent(img1, barRect), isAccent(img1, cardRect))
+	}
+
+	// Move downward to "封面卡片": ONLY "封面卡片" may be highlighted on the very
+	// first painted frame, never both.
+	tt.Move(cardRect.X+cardRect.W/2, cardRect.Y+cardRect.H/2)
+	img2 := tt.Image()
+	if isAccent(img2, barRect) || !isAccent(img2, cardRect) {
+		t.Fatalf("after moving to 封面卡片: barAccent=%v cardAccent=%v", isAccent(img2, barRect), isAccent(img2, cardRect))
+	}
+
+	// Moving pointer outside the menu clears the highlight immediately.
+	tt.Move(1, 1)
+	img3 := tt.Image()
+	if isAccent(img3, barRect) || isAccent(img3, cardRect) {
+		t.Fatalf("after leaving menu: barAccent=%v cardAccent=%v", isAccent(img3, barRect), isAccent(img3, cardRect))
+	}
+}
+
 // With NM_FRAMES set, saves light and dark renderings of the floating mini
 // player menu and its progress-style submenu for visual inspection.
 func TestFloatingMenuFrames(t *testing.T) {
