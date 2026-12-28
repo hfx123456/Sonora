@@ -344,6 +344,7 @@ type app struct {
 	scavengerStop   chan struct{} // closed on quit to stop the idle memory scavenger
 	splash          splashState
 	mini            miniState
+	floatMenu       *floatingMenuSession
 }
 
 // playbackChanged follows what the player did to what plays.
@@ -677,6 +678,7 @@ func Run() error {
 			a.fusion.cancel()
 		}
 		a.keepFusionPosition()
+		a.closeFloatingMenu()
 		a.closeMiniPlayer()
 		a.closeSignin()
 		a.closeCloudLoginWindow()

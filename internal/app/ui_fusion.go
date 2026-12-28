@@ -85,108 +85,85 @@ func (a *app) fusionButton(c *ui.Context) {
 	a.attachMenuAbove(c, b, a.fusionMenu)
 }
 
-func (a *app) fusionMenu(menu *ui.Menu) {
-	if menu.Item("内部双语歌词面板").Checked(a.settings.FusionPanel).Chosen() {
-		a.toggleFusionPanel()
-	}
-	if menu.Item("透明桌面双行歌词").Checked(a.settings.FusionMode == "desktop").Chosen() {
-		if a.settings.FusionMode == "desktop" {
-			a.setFusionMode("")
-		} else {
-			a.setFusionMode("desktop")
-		}
-	}
-	if menu.Item("顶部胶囊双语歌词").Checked(a.settings.FusionMode == "capsule").Chosen() {
-		if a.settings.FusionMode == "capsule" {
-			a.setFusionMode("")
-		} else {
-			a.setFusionMode("capsule")
-		}
-	}
-	if menu.Item("关闭桌面歌词").Chosen() {
-		a.setFusionMode("")
-	}
-	menu.Separator()
-	if menu.Item("歌词动态效果").Checked(!a.settings.FusionStatic).Chosen() {
-		a.settings.FusionStatic = !a.settings.FusionStatic
-		a.settings.save()
-		a.redraw()
-	}
-	if menu.Item("鼠标移入词岛自动避让").Checked(!a.settings.FusionNoAvoid).Chosen() {
-		a.settings.FusionNoAvoid = !a.settings.FusionNoAvoid
-		a.settings.save()
-		a.updateFusionHover()
-	}
-	if menu.Item("词岛贴顶居中").Chosen() {
-		a.centerFusionIsland()
+func (a *app) buildFusionMenuItems() []floatingMenuItem {
+	items := []floatingMenuItem{
+		{label: "内部双语歌词面板", checkable: true, checked: a.settings.FusionPanel, onClick: a.toggleFusionPanel},
+		{label: "透明桌面双行歌词", checkable: true, checked: a.settings.FusionMode == "desktop", onClick: func() {
+			if a.settings.FusionMode == "desktop" {
+				a.setFusionMode("")
+			} else {
+				a.setFusionMode("desktop")
+			}
+		}},
+		{label: "顶部胶囊双语歌词", checkable: true, checked: a.settings.FusionMode == "capsule", onClick: func() {
+			if a.settings.FusionMode == "capsule" {
+				a.setFusionMode("")
+			} else {
+				a.setFusionMode("capsule")
+			}
+		}},
+		{label: "关闭桌面歌词", onClick: func() { a.setFusionMode("") }},
+		{separator: true},
+		{label: "歌词动态效果", checkable: true, checked: !a.settings.FusionStatic, onClick: func() {
+			a.settings.FusionStatic = !a.settings.FusionStatic
+			a.settings.save()
+			a.redraw()
+		}},
+		{label: "鼠标移入词岛自动避让", checkable: true, checked: !a.settings.FusionNoAvoid, onClick: func() {
+			a.settings.FusionNoAvoid = !a.settings.FusionNoAvoid
+			a.settings.save()
+			a.updateFusionHover()
+		}},
+		{label: "词岛贴顶居中", onClick: a.centerFusionIsland},
 	}
 	if a.win != nil && len(fusionDisplays()) > 1 {
-		if menu.Item("词岛移至下一屏幕").Chosen() {
-			a.moveFusionIslandToNextDisplay()
-		}
+		items = append(items, floatingMenuItem{label: "词岛移至下一屏幕", onClick: a.moveFusionIslandToNextDisplay})
 	}
-	if menu.Item("显示中文译文").Checked(!a.settings.FusionHideTranslation).Chosen() {
-		a.settings.FusionHideTranslation = !a.settings.FusionHideTranslation
-		a.settings.save()
-		a.resizeFusion()
-		a.redraw()
-	}
-	if menu.Item("词岛悬浮胶囊形状").Checked(a.settings.FusionFloatingIsland).Chosen() {
-		a.settings.FusionFloatingIsland = !a.settings.FusionFloatingIsland
-		a.settings.save()
-		a.pinFusionIsland()
-		a.redraw()
-	}
-	if menu.Item("锁定桌面歌词（点击穿透）").Checked(a.settings.FusionLocked).Chosen() {
-		a.toggleFusionLock()
-	}
-	if menu.Item("歌词字体设置…").Chosen() {
-		a.openSettings()
-	}
-	if menu.Item("歌词字号放大").Chosen() {
-		a.changeFusionScale(10)
-	}
-	if menu.Item("歌词字号缩小").Chosen() {
-		a.changeFusionScale(-10)
-	}
-	if menu.Item("词岛加宽").Chosen() {
-		a.changeFusionIslandWidth(40)
-	}
-	if menu.Item("词岛缩窄").Chosen() {
-		a.changeFusionIslandWidth(-40)
-	}
-	if menu.Item("重置词岛大小").Chosen() {
-		a.settings.FusionIslandWidth, a.settings.FusionScale = 0, 100
-		a.settings.save()
-		a.resizeFusion()
-		a.redraw()
-	}
-	menu.Separator()
+	items = append(items,
+		floatingMenuItem{label: "显示中文译文", checkable: true, checked: !a.settings.FusionHideTranslation, onClick: func() {
+			a.settings.FusionHideTranslation = !a.settings.FusionHideTranslation
+			a.settings.save()
+			a.resizeFusion()
+			a.redraw()
+		}},
+		floatingMenuItem{label: "词岛悬浮胶囊形状", checkable: true, checked: a.settings.FusionFloatingIsland, onClick: func() {
+			a.settings.FusionFloatingIsland = !a.settings.FusionFloatingIsland
+			a.settings.save()
+			a.pinFusionIsland()
+			a.redraw()
+		}},
+		floatingMenuItem{label: "锁定桌面歌词（点击穿透）", checkable: true, checked: a.settings.FusionLocked, onClick: a.toggleFusionLock},
+		floatingMenuItem{label: "歌词字体设置…", onClick: a.openSettings},
+		floatingMenuItem{label: "歌词字号放大", onClick: func() { a.changeFusionScale(10) }},
+		floatingMenuItem{label: "歌词字号缩小", onClick: func() { a.changeFusionScale(-10) }},
+		floatingMenuItem{label: "词岛加宽", onClick: func() { a.changeFusionIslandWidth(40) }},
+		floatingMenuItem{label: "词岛缩窄", onClick: func() { a.changeFusionIslandWidth(-40) }},
+		floatingMenuItem{label: "重置词岛大小", onClick: func() {
+			a.settings.FusionIslandWidth, a.settings.FusionScale = 0, 100
+			a.settings.save()
+			a.resizeFusion()
+			a.redraw()
+		}},
+		floatingMenuItem{separator: true},
+	)
 	canCalibrate := a.pl.Current() != nil && !a.pl.Current().Episode
 	curOffset := a.currentLyricsOffsetMs()
-	if menu.Item("本曲歌词提前 0.2 秒").Disabled(!canCalibrate).Chosen() {
-		a.nudgeFusion(lyricsOffsetStepMs)
-	}
-	if menu.Item("本曲歌词延后 0.2 秒").Disabled(!canCalibrate).Chosen() {
-		a.nudgeFusion(-lyricsOffsetStepMs)
-	}
-	if menu.Item("本曲歌词提前 0.5 秒").Disabled(!canCalibrate).Chosen() {
-		a.nudgeFusion(lyricsOffsetBigStepMs)
-	}
-	if menu.Item("本曲歌词延后 0.5 秒").Disabled(!canCalibrate).Chosen() {
-		a.nudgeFusion(-lyricsOffsetBigStepMs)
-	}
-	if menu.Item("重置本曲歌词时间").Disabled(!canCalibrate || curOffset == 0).Chosen() {
-		a.resetCurrentLyricsOffset()
-	}
-	menu.Separator()
 	idle := a.pl.Current() == nil
-	if menu.Item("重新查找双语歌词").Disabled(idle).Chosen() {
-		a.ensureFusion(true)
-	}
-	if menu.Item("载入本地双语歌词…").Disabled(idle).Chosen() {
-		a.importFusion()
-	}
+	items = append(items,
+		floatingMenuItem{label: "本曲歌词提前 0.2 秒", disabled: !canCalibrate, onClick: func() { a.nudgeFusion(lyricsOffsetStepMs) }},
+		floatingMenuItem{label: "本曲歌词延后 0.2 秒", disabled: !canCalibrate, onClick: func() { a.nudgeFusion(-lyricsOffsetStepMs) }},
+		floatingMenuItem{label: "本曲歌词提前 0.5 秒", disabled: !canCalibrate, onClick: func() { a.nudgeFusion(lyricsOffsetBigStepMs) }},
+		floatingMenuItem{label: "本曲歌词延后 0.5 秒", disabled: !canCalibrate, onClick: func() { a.nudgeFusion(-lyricsOffsetBigStepMs) }},
+		floatingMenuItem{label: "重置本曲歌词时间", disabled: !canCalibrate || curOffset == 0, onClick: a.resetCurrentLyricsOffset},
+		floatingMenuItem{separator: true},
+		floatingMenuItem{label: "重新查找双语歌词", disabled: idle, onClick: func() { a.ensureFusion(true) }},
+		floatingMenuItem{label: "载入本地双语歌词…", disabled: idle, onClick: a.importFusion},
+	)
+	return items
+}
+
+func (a *app) fusionMenu(menu *ui.Menu) {
+	populateUIMenu(menu, a.buildFusionMenuItems())
 }
 
 func (a *app) fusionPanel(c *ui.Context) {
@@ -462,6 +439,7 @@ func (a *app) ensureFusionWindow(mode string) {
 
 func (a *app) closeFusionWindow() {
 	if w := a.fusion.win; w != nil {
+		a.closeFloatingMenuFor(w)
 		a.keepFusionPosition()
 		a.fusion.win = nil
 		w.Close()
@@ -520,7 +498,12 @@ func (a *app) fusionOverlay(c *ui.Context) {
 	scale := a.fusionScale()
 	root := ui.Box(c.Key("floating-lyrics")).Fill().Font(a.fusionFont())
 	if !capsule {
-		root.DragWindow().ContextMenu(a.fusionMenu)
+		root.DragWindow()
+		if a.fusion.win != nil {
+			a.bindFloatingContextMenu(c, root, &a.fusion.overlayHandle, a.fusion.win, true, a.buildFusionMenuItems, nil, nil)
+		} else {
+			root.ContextMenu(a.fusionMenu)
+		}
 	}
 	root.Children(func() {
 		if capsule {
@@ -658,7 +641,12 @@ func (a *app) fusionIsland(c *ui.Context, caption fusionCaption, scale float32) 
 	stage.Children(func() {
 		pill := ui.Row(c.Key("island-pill")).Absolute().Top(0).Left(pillLeft).Width(pillW).Height(pillH).
 			Padding(2*scale, 16*scale, 6*scale, 16*scale).Gap(12 * scale).AlignItems(ui.Center).
-			DragWindow().ContextMenu(a.fusionMenu)
+			DragWindow()
+		if a.fusion.win != nil {
+			a.bindFloatingContextMenu(c, pill, &a.fusion.overlayHandle, a.fusion.win, true, a.buildFusionMenuItems, nil, nil)
+		} else {
+			pill.ContextMenu(a.fusionMenu)
+		}
 		pill.Children(func() {
 			a.fusionEmblem(c, 26*scale)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2 * scale).Justify(ui.Center).Children(func() {

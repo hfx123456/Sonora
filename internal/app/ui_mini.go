@@ -38,6 +38,8 @@ type miniState struct {
 	prevHover  bool
 	saveTimer  *time.Timer
 	scrub      scrubState
+	bodyHandle ui.Handle
+	moreHandle ui.Handle
 }
 
 // titlebarMiniButton renders the top-right window-mode button beside the native
@@ -314,6 +316,7 @@ func (a *app) syncMiniPlayer() {
 	}
 	if !a.settings.MiniPlayer || a.miniSplashActive() {
 		if a.mini.win != nil {
+			a.closeFloatingMenuFor(a.mini.win)
 			a.keepMiniPosition()
 			a.mini.win.Hide()
 		}
@@ -368,7 +371,7 @@ func (a *app) ensureMiniWindow(bounds mygo.Rectangle, style string) {
 		})
 		w.OnMove(a.onMiniMove)
 		w.OnBlur(func() {
-			if a.mini.menuOpen {
+			if a.mini.menuOpen && !a.floatingMenuOpenFor(w) {
 				a.mini.menuOpen = false
 				a.mini.menuTrack = nil
 				a.redraw()
@@ -475,58 +478,154 @@ func (a *app) keepMiniPosition() {
 func (a *app) closeMiniPlayer() {
 	a.keepMiniPosition()
 	if w := a.mini.win; w != nil {
+		a.closeFloatingMenuFor(w)
 		a.mini.win = nil
 		w.Close()
 	}
 }
 
-func (a *app) miniPlaylistSubmenus(menu *ui.Menu, tr *spotify.Track) bool {
+func (a *app) buildMiniPlaylistSubmenuItems(tr *spotify.Track) []floatingMenuItem {
 	if tr == nil || tr.Episode {
-		return false
+		return nil
 	}
-	chosen := false
+	var out []floatingMenuItem
 	if a.profile != nil && !tr.Local() {
-		menu.Submenu("添加到歌单", func(m *ui.Menu) {
-			if m.Item("新建歌单…").Chosen() {
-				chosen = true
+		var spItems []floatingMenuItem
+		spItems = append(spItems, floatingMenuItem{
+			label: "新建歌单…",
+			onClick: func() {
 				a.restoreMainFromMini()
 				a.newPlaylist(tr)
-			}
-			var to []*spotify.Playlist
-			for i := range a.mine {
-				if pl := &a.mine[i]; !pl.Liked() {
-					to = append(to, pl)
-				}
-			}
-			if len(to) > 0 {
-				m.Separator()
-			}
-			for _, pl := range to {
-				if m.Item(pl.Name).Chosen() {
-					chosen = true
-					a.addTo(pl.ID, tr)
-				}
-			}
+			},
 		})
+		var to []*spotify.Playlist
+		for i := range a.mine {
+			if pl := &a.mine[i]; !pl.Liked() {
+				to = append(to, pl)
+			}
+		}
+		if len(to) > 0 {
+			spItems = append(spItems, floatingMenuItem{separator: true})
+		}
+		for _, pl := range to {
+			pid := pl.ID
+			spItems = append(spItems, floatingMenuItem{
+				label:   pl.Name,
+				onClick: func() { a.addTo(pid, tr) },
+			})
+		}
+		out = append(out, floatingMenuItem{label: "添加到歌单", submenu: spItems})
 	}
-	menu.Submenu("添加到混合歌单", func(m *ui.Menu) {
-		if m.Item("新建混合歌单…").Chosen() {
-			chosen = true
+	var hybItems []floatingMenuItem
+	hybItems = append(hybItems, floatingMenuItem{
+		label: "新建混合歌单…",
+		onClick: func() {
 			a.restoreMainFromMini()
 			a.newHybridPlaylist(tr)
-		}
-		if len(a.hybrids) > 0 {
-			m.Separator()
-		}
-		for i := range a.hybrids {
-			pl := &a.hybrids[i]
-			if m.Item(pl.Name).Chosen() {
-				chosen = true
-				a.addToHybrid(pl.ID, tr)
-			}
-		}
+		},
 	})
-	return chosen
+	if len(a.hybrids) > 0 {
+		hybItems = append(hybItems, floatingMenuItem{separator: true})
+	}
+	for i := range a.hybrids {
+		pid := a.hybrids[i].ID
+		hybItems = append(hybItems, floatingMenuItem{
+			label:   a.hybrids[i].Name,
+			onClick: func() { a.addToHybrid(pid, tr) },
+		})
+	}
+	out = append(out, floatingMenuItem{label: "添加到混合歌单", submenu: hybItems})
+	return out
+}
+
+func (a *app) buildProgressStyleMenuItems() []floatingMenuItem {
+	cur := a.settings.effectiveProgressStyle()
+	out := make([]floatingMenuItem, 0, len(progressStyleOptions))
+	for _, opt := range progressStyleOptions {
+		id := opt.id
+		out = append(out, floatingMenuItem{
+			label:     opt.label,
+			checkable: true,
+			checked:   cur == id,
+			onClick:   func() { a.setProgressStyle(id) },
+		})
+	}
+	return out
+}
+
+func (a *app) buildMiniTrackMenuItems(tr *spotify.Track) []floatingMenuItem {
+	if tr == nil {
+		return nil
+	}
+	cp := *tr
+	target := &cp
+	items := a.buildMiniPlaylistSubmenuItems(target)
+	if !target.Local() && !target.Episode {
+		if len(items) > 0 {
+			items = append(items, floatingMenuItem{separator: true})
+		}
+		label := "喜欢这首歌"
+		if a.liked[libraryID(target)] {
+			label = "取消喜欢"
+		}
+		items = append(items, floatingMenuItem{
+			label:   label,
+			onClick: func() { a.toggleLike(target) },
+		})
+	}
+	if len(items) > 0 {
+		items = append(items, floatingMenuItem{separator: true})
+	}
+	items = append(items, floatingMenuItem{
+		label:   "复制歌名和歌手",
+		onClick: func() { copyText(target.Name + " - " + target.ArtistNames()) },
+	})
+	return items
+}
+
+func (a *app) buildMiniMenuItems() []floatingMenuItem {
+	var items []floatingMenuItem
+	if cur := a.pl.Current(); cur != nil && !cur.Episode {
+		cp := *cur
+		if sub := a.buildMiniPlaylistSubmenuItems(&cp); len(sub) > 0 {
+			items = append(items, sub...)
+			items = append(items, floatingMenuItem{separator: true})
+		}
+	}
+	style := a.settings.effectiveMiniStyle()
+	items = append(items,
+		floatingMenuItem{label: "紧凑长条", checkable: true, checked: style == miniStyleBar, onClick: func() { a.setMiniStyle(miniStyleBar) }},
+		floatingMenuItem{label: "封面卡片", checkable: true, checked: style == miniStyleCard, onClick: func() { a.setMiniStyle(miniStyleCard) }},
+		floatingMenuItem{label: "进度条样式", submenu: a.buildProgressStyleMenuItems()},
+		floatingMenuItem{separator: true},
+		floatingMenuItem{label: "始终置顶", checkable: true, checked: a.settings.MiniAlwaysOnTop, onClick: a.toggleMiniAlwaysOnTop},
+		floatingMenuItem{separator: true},
+		floatingMenuItem{label: "打开 " + appName, onClick: a.restoreMainFromMini},
+		floatingMenuItem{label: "关闭迷你播放器", onClick: a.closeMiniWindow},
+	)
+	return items
+}
+
+func (a *app) openMiniTrackFloatingMenu(c *ui.Context, cur *spotify.Track) {
+	if cur == nil || a.mini.win == nil {
+		return
+	}
+	if a.floatingMenuOpenFor(a.mini.win) && a.mini.menuOpen {
+		a.closeFloatingMenu()
+		return
+	}
+	cp := *cur
+	a.mini.menuTrack = &cp
+	a.mini.menuOpen = true
+	a.mini.menuFrames = 0
+	rb := a.mini.moreHandle.Bounds(c)
+	a.post(func() {
+		a.openFloatingMenuFromRect(a.mini.win, rb, a.settings.MiniAlwaysOnTop, a.buildMiniTrackMenuItems(&cp), func() {
+			a.mini.menuOpen = false
+			a.mini.menuTrack = nil
+			a.redraw()
+		})
+	})
 }
 
 func (a *app) miniTrackMenu(tr *spotify.Track) func(*ui.Menu) {
@@ -540,23 +639,26 @@ func (a *app) miniTrackMenu(tr *spotify.Track) func(*ui.Menu) {
 			a.mini.menuTrack = nil
 			return
 		}
-		chosen := a.miniPlaylistSubmenus(m, target)
-		if !target.Local() && !target.Episode {
-			m.Separator()
-			label := "喜欢这首歌"
-			if a.liked[libraryID(target)] {
-				label = "取消喜欢"
+		chosen := false
+		items := a.buildMiniTrackMenuItems(target)
+		var wrap func([]floatingMenuItem) []floatingMenuItem
+		wrap = func(in []floatingMenuItem) []floatingMenuItem {
+			out := make([]floatingMenuItem, len(in))
+			for i, it := range in {
+				if len(it.submenu) > 0 {
+					it.submenu = wrap(it.submenu)
+				} else if it.onClick != nil {
+					fn := it.onClick
+					it.onClick = func() {
+						chosen = true
+						fn()
+					}
+				}
+				out[i] = it
 			}
-			if m.Item(label).Chosen() {
-				chosen = true
-				a.toggleLike(target)
-			}
+			return out
 		}
-		m.Separator()
-		if m.Item("复制歌名和歌手").Chosen() {
-			chosen = true
-			copyText(target.Name + " - " + target.ArtistNames())
-		}
+		populateUIMenu(m, wrap(items))
 		if chosen {
 			a.mini.menuOpen = false
 			a.mini.menuTrack = nil
@@ -572,29 +674,7 @@ func (a *app) miniTrackMenu(tr *spotify.Track) func(*ui.Menu) {
 }
 
 func (a *app) miniMenu(menu *ui.Menu) {
-	if cur := a.pl.Current(); cur != nil && !cur.Episode {
-		a.miniPlaylistSubmenus(menu, cur)
-		menu.Separator()
-	}
-	style := a.settings.effectiveMiniStyle()
-	if menu.Item("紧凑长条").Checked(style == miniStyleBar).Chosen() {
-		a.setMiniStyle(miniStyleBar)
-	}
-	if menu.Item("封面卡片").Checked(style == miniStyleCard).Chosen() {
-		a.setMiniStyle(miniStyleCard)
-	}
-	menu.Submenu("进度条样式", a.progressStyleMenu)
-	menu.Separator()
-	if menu.Item("始终置顶").Checked(a.settings.MiniAlwaysOnTop).Chosen() {
-		a.toggleMiniAlwaysOnTop()
-	}
-	menu.Separator()
-	if menu.Item("打开 " + appName).Chosen() {
-		a.restoreMainFromMini()
-	}
-	if menu.Item("关闭迷你播放器").Chosen() {
-		a.closeMiniWindow()
-	}
+	populateUIMenu(menu, a.buildMiniMenuItems())
 }
 
 func (a *app) miniView(c *ui.Context) {
@@ -735,7 +815,7 @@ func (a *app) miniBarView(c *ui.Context, pal palette) {
 		Shadow(0, 8, 22, -4, shadowCol)
 
 	shellHover := shell.Hovered()
-	if a.mini.menuOpen {
+	if a.mini.menuOpen && !a.floatingMenuOpenFor(a.mini.win) {
 		a.mini.menuFrames++
 		if (shellHover && !a.mini.prevHover) || (!shellHover && a.mini.prevHover && a.mini.menuFrames >= 2) {
 			a.mini.menuOpen = false
@@ -748,7 +828,7 @@ func (a *app) miniBarView(c *ui.Context, pal palette) {
 
 	shell.Children(func() {
 		body := ui.Box(c.Key("mini-bar")).Fill().Radius(rad).Clip().
-			DragWindow().ContextMenu(a.miniMenu).
+			DragWindow().
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				pt.FillGradient(r, ui.LinearGradient{
 					Angle: 180,
@@ -756,6 +836,11 @@ func (a *app) miniBarView(c *ui.Context, pal palette) {
 					To:    surfaceBot,
 				}, rad)
 			})
+		if a.mini.win != nil {
+			a.bindFloatingContextMenu(c, body, &a.mini.bodyHandle, a.mini.win, a.settings.MiniAlwaysOnTop, a.buildMiniMenuItems, nil, nil)
+		} else {
+			body.ContextMenu(a.miniMenu)
+		}
 
 		body.Children(func() {
 			ui.Row(c).Fill().AlignItems(ui.Center).Padding(0, 8, 0, 8).Gap(10).DragWindow().Children(func() {
@@ -927,7 +1012,7 @@ func (a *app) miniCardView(c *ui.Context, pal palette) {
 
 	shell.Children(func() {
 		card := ui.Box(c.Key("mini-card")).Fill().Radius(rad).Clip().
-			DragWindow().ContextMenu(a.miniMenu).
+			DragWindow().
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				pt.FillGradient(r, ui.LinearGradient{
 					Angle: 180,
@@ -935,6 +1020,11 @@ func (a *app) miniCardView(c *ui.Context, pal palette) {
 					To:    deckBot,
 				}, rad)
 			})
+		if a.mini.win != nil {
+			a.bindFloatingContextMenu(c, card, &a.mini.bodyHandle, a.mini.win, a.settings.MiniAlwaysOnTop, a.buildMiniMenuItems, nil, nil)
+		} else {
+			card.ContextMenu(a.miniMenu)
+		}
 
 		card.Children(func() {
 			// Top: Full-bleed unobstructed album artwork extended slightly behind
@@ -1056,8 +1146,15 @@ func (a *app) miniCardView(c *ui.Context, pal palette) {
 									a.toggleLike(cur)
 								}
 							}
-							miniActionBtn(c.Key("card-more"), iconMore, 14, 24, pal.muted, pal.text, pal.hover, "添加到歌单 / 更多").
-								Menu(a.miniTrackMenu(cur))
+							more := miniActionBtn(c.Key("card-more"), iconMore, 14, 24, pal.muted, pal.text, pal.hover, "添加到歌单 / 更多").
+								Bind(&a.mini.moreHandle)
+							if a.mini.win != nil {
+								if more.Clicked() {
+									a.openMiniTrackFloatingMenu(c, cur)
+								}
+							} else {
+								more.Menu(a.miniTrackMenu(cur))
+							}
 						})
 					}
 				})
@@ -1190,8 +1287,15 @@ func (a *app) miniTransport(c *ui.Context, color, dim, on ui.Color, onDarkOverla
 		}
 		if !spread {
 			if cur := pl.Current(); cur != nil && !cur.Episode {
-				btn("mini-more", iconMore, 12.5, btnSize, dim, "更多").
-					Menu(a.miniTrackMenu(cur))
+				more := btn("mini-more", iconMore, 12.5, btnSize, dim, "更多").
+					Bind(&a.mini.moreHandle)
+				if a.mini.win != nil {
+					if more.Clicked() {
+						a.openMiniTrackFloatingMenu(c, cur)
+					}
+				} else {
+					more.Menu(a.miniTrackMenu(cur))
+				}
 			}
 		}
 	})

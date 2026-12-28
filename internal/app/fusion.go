@@ -50,6 +50,7 @@ type fusionState struct {
 	capsuleW        float32
 	capsuleH        float32
 	measure         fusionLineMeasure
+	overlayHandle   ui.Handle
 }
 
 // The original text is immutable once loaded. Replacing a song or
